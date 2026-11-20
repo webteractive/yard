@@ -30,7 +30,17 @@ pub async fn list(ctx: &Ctx, available: bool) -> Outcome {
     let versions: Vec<PhpInfo> = client.call(methods::PHP_LIST, params).await?;
     ctx.emit(&versions, || {
         let rows: Vec<Vec<String>> = versions.iter().map(row).collect();
-        let mut out = table(&["VERSION", "DEFAULT", "SITES", "POOL"], &rows);
+        let mut out = table(&["VERSION", "KIND", "DEFAULT", "SITES", "POOL"], &rows);
+        // brew's thread-safe and debug builds of each line, which `yard php install` adds.
+        let variants: Vec<String> = versions
+            .iter()
+            .filter(|p| !p.variants.is_empty())
+            .map(|p| format!("Variants of {}: yard php install {}\n", p.version, p.variants.join(" | ")))
+            .collect();
+        if !variants.is_empty() {
+            out.push('\n');
+            out.push_str(&variants.concat());
+        }
         out.push('\n');
         out.push_str(&for_agents("yard php list"));
         out
@@ -45,7 +55,9 @@ fn row(php: &PhpInfo) -> Vec<String> {
         (Some(state), true) => state.clone(),
         (None, true) => "-".into(),
     };
-    vec![php.version.clone(), if php.default { "yes" } else { "" }.into(), sites, pool]
+    // An older yardd sends no kind; its builds are all brew's plain ones.
+    let kind = php.kind.clone().unwrap_or_else(|| "brew".into());
+    vec![php.version.clone(), kind, if php.default { "yes" } else { "" }.into(), sites, pool]
 }
 
 pub async fn install(ctx: &Ctx, version: String) -> Outcome {

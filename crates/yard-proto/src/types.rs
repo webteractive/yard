@@ -581,6 +581,14 @@ pub struct PhpInfo {
     pub sites: Vec<String>,
     /// The state of its php-fpm pool (`running`, `stopped`, …); `None` when it has none.
     pub pool: Option<String>,
+    /// Where the build comes from: `brew` (the plain build), `variant` or `path` (protocol
+    /// 2.16; `None` from an older yardd).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
+    /// With `available`, a plain line's variant builds that are not installed, which a client
+    /// can offer to install (protocol 2.16).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub variants: Vec<String>,
 }
 
 /// One row of `ext.list`: an extension `yard.toml` manages, or a module brew's `conf.d`
@@ -1050,6 +1058,18 @@ pub struct DbCommand {
 
 #[cfg(test)]
 pub(crate) mod tests {
+
+    /// An older yardd's `php.list` row has neither `kind` nor `variants` (protocol 2.16).
+    #[test]
+    fn a_php_row_without_kind_or_variants_reads() {
+        let row: PhpInfo = serde_json::from_value(serde_json::json!(
+            {"version": "8.4", "default": true, "installed": true, "sites": [], "pool": null}
+        ))
+        .unwrap();
+        assert_eq!((row.kind.clone(), row.variants.clone()), (None, vec![]));
+        let json = serde_json::to_value(PhpInfo { kind: Some("brew".into()), ..row }).unwrap();
+        assert!(json.get("variants").is_none(), "{json}");
+    }
     use super::*;
     use serde_json::json;
 

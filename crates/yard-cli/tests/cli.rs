@@ -339,6 +339,22 @@ fn php_list_available_sends_the_flag() {
     assert!(stdout(&out).contains("not installed → yard php install 7.0"), "{}", stdout(&out));
 }
 
+#[test]
+fn php_list_available_names_kinds_and_variants() {
+    let list = json!([
+        {"version": "7.0", "default": false, "installed": false, "sites": [], "pool": null, "kind": "brew",
+         "variants": ["7.0-zts", "7.0-debug", "7.0-debug-zts"]},
+        {"version": "8.4", "default": true, "installed": true, "sites": ["blog"], "pool": "running", "kind": "brew",
+         "variants": ["8.4-debug", "8.4-debug-zts"]},
+        {"version": "8.4-asan", "default": false, "installed": true, "sites": [], "pool": null, "kind": "path"},
+        {"version": "8.4-zts", "default": false, "installed": true, "sites": ["threads"], "pool": "running", "kind": "variant"}
+    ]);
+    let d = MockDaemon::start(&[("php.list", Ok(list))]);
+    let out = d.yard().args(["php", "list", "--available"]).output().unwrap();
+    assert!(out.status.success(), "{}", stderr(&out));
+    insta::assert_snapshot!(stdout(&out));
+}
+
 fn job_events(id: &str, error: Value) -> Vec<Value> {
     vec![
         json!({"type": "job_progress", "job_id": id, "line": "==> Downloading php@7.1"}),

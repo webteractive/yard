@@ -69,6 +69,11 @@ triggers:
   from. A committed `.yard` that needs its own Composer pin has a `SiteRuntime.error`
   (`RUNTIME_MISSING`, `data.needs_pin` the version, hint the line to add). `NodeList.default` stays
   a string, `""` while none is written.
+- Protocol 2.16 (PHP builds, runtimes spec §10, §13): every method that names a PHP takes a
+  build name (`8.4`, `8.4-zts`, `8.4-<label>`), which an older yardd refuses as an unsupported
+  version. `PhpInfo.kind` (`brew`, `variant` or `path`; absent from an older yardd, which has
+  plain builds only) and `PhpInfo.variants` (with `available`, a plain line's variant builds that
+  are not installed; omitted when empty) are both optional, so a 2.15 client reads a 2.16 row.
 - Protocol 2.14 (runtimes, runtimes spec §13): `runtimes.list` (`RuntimesList`: each
   `RuntimeSummary`, and the recipes that did not load) and `runtime.list|install|uninstall|default|use|unuse`,
   each with a `key`; for `php` and `node` they hand over to `php.*`, `sites.isolate` and `node.*`.

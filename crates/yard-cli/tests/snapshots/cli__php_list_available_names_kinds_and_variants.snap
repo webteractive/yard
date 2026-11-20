@@ -1,0 +1,14 @@
+---
+source: crates/yard-cli/tests/cli.rs
+expression: stdout(&out)
+---
+VERSION   KIND     DEFAULT  SITES    POOL
+7.0       brew              -        not installed → yard php install 7.0
+8.4       brew     yes      blog     running
+8.4-asan  path              -        -
+8.4-zts   variant           threads  running
+
+Variants of 7.0: yard php install 7.0-zts | 7.0-debug | 7.0-debug-zts
+Variants of 8.4: yard php install 8.4-debug | 8.4-debug-zts
+
+For agents and scripts: yard php list --json

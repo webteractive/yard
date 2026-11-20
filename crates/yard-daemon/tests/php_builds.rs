@@ -247,3 +247,21 @@ async fn uninstalling_a_path_build_is_refused() {
     assert!(err.hint.as_deref().unwrap_or_default().contains("8.4-asan.toml"), "{err:?}");
     d.shutdown().await.unwrap();
 }
+
+#[tokio::test]
+async fn php_list_shows_builds_and_offers_variants() {
+    let d = prepared("").await;
+    d.fx.add_php("8.4-zts");
+    let d = d.start().await;
+    let mut c = d.client().await;
+    let list = c.call("php.list", json!({"available": true})).await.unwrap();
+    let row = |v: &str| list.as_array().unwrap().iter().find(|r| r["version"] == v).cloned().unwrap();
+    assert_eq!(row("8.4")["kind"], "brew", "{list}");
+    assert_eq!(row("8.4-zts")["kind"], "variant", "{list}");
+    assert_eq!(row("8.4")["variants"], json!(["8.4-debug", "8.4-debug-zts"]), "{list}");
+    assert_eq!(row("7.0")["variants"], json!(["7.0-zts", "7.0-debug", "7.0-debug-zts"]), "{list}");
+    assert!(row("8.4-zts").get("variants").is_none(), "{list}");
+    let plain = c.call("php.list", Value::Null).await.unwrap();
+    assert!(plain.as_array().unwrap().iter().all(|r| r.get("variants").is_none()), "{plain}");
+    d.shutdown().await.unwrap();
+}

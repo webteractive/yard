@@ -55,6 +55,24 @@ pub(super) async fn list(ctx: &Context, p: PhpListParams) -> Result<Vec<PhpInfo>
                 .map(|s| s.name.clone())
                 .collect(),
             pool: units.iter().find(|u| u.name == fpm_unit(&v)).map(|u| u.state.name().to_string()),
+            kind: Some(
+                match v.kind() {
+                    BuildKind::Plain => "brew",
+                    BuildKind::Variant => "variant",
+                    BuildKind::Path => "path",
+                }
+                .to_string(),
+            ),
+            // The picker of a client that installs: a plain line's variants not installed.
+            variants: if p.available && v.is_plain() {
+                PhpBuild::variants(v.version)
+                    .into_iter()
+                    .filter(|b| !installed.contains(b))
+                    .map(|b| b.to_string())
+                    .collect()
+            } else {
+                vec![]
+            },
         })
         .collect())
 }

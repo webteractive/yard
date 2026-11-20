@@ -120,7 +120,7 @@ pub enum Command {
     },
     /// Run a site on its own PHP version instead of the default.
     Isolate {
-        /// The version, e.g. 7.1; it must be installed (yard php install).
+        /// The PHP build, e.g. 7.1, 8.4-zts or 8.4-<label>; it must be installed (yard php install).
         version: String,
         /// The site; defaults to the site that contains the current directory.
         #[arg(long)]
@@ -153,7 +153,8 @@ pub enum Command {
         #[command(subcommand)]
         action: Option<PortsAction>,
     },
-    /// List the PHP versions brew has installed, or install, remove or choose one.
+    /// List the PHP builds installed (brew's, its zts and debug variants, and your own), or
+    /// install, remove or choose one.
     Php {
         #[command(subcommand)]
         action: Option<PhpAction>,
@@ -554,19 +555,22 @@ pub enum PortsAction {
 
 #[derive(Debug, Subcommand)]
 pub enum PhpAction {
-    /// The installed versions, the default, the sites on each and its pool.
+    /// The installed builds, the default, the sites on each and its pool.
     List {
-        /// Also list the supported versions that are not installed (refused by a yardd older
-        /// than protocol 2.11, which would list the installed ones alone).
+        /// Also list the supported lines that are not installed and each line's variants
+        /// (refused by a yardd older than protocol 2.11, which would list the installed ones alone).
         #[arg(long)]
         available: bool,
     },
-    /// Install a PHP version (7.0–8.5) with brew, showing brew's output; Ctrl-C cancels.
+    /// Install a PHP build with brew, showing brew's output; Ctrl-C cancels: a line (7.0–8.5),
+    /// or brew's thread-safe or debug variant of one (8.4-zts, 8.4-debug, 8.4-debug-zts). For
+    /// a build of your own (8.4-<label>, from ~/.yard/runtimes/php/<build>.toml) it checks the
+    /// build and installs nothing.
     Install { version: String },
-    /// Remove a PHP version with brew; refused while it is the default, a site is
-    /// isolated to it, or it has extensions you added.
+    /// Remove a PHP build with brew; refused while it is the default, a site is isolated to
+    /// it, or it has extensions you added. A build of your own is removed by deleting its file.
     Uninstall { version: String },
-    /// Make an installed version the default for sites that are not isolated (default_php in
+    /// Make an installed build the default for sites that are not isolated (default_php in
     /// yard.toml; Yard writes one itself while none is).
     Default { version: String },
     /// Read or change your php.ini overrides (php/<ver>/conf.d/99-overrides.ini).
