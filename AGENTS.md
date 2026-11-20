@@ -251,7 +251,16 @@ from M6, `Yard.app` (Rust, GPUI) are pure JSON-RPC clients of the daemon.
   natively), built on main with protocol 2.15; the spec's §7 lists what the build decided.
   `scripts/e2e-composer.sh` passed on the Mac mini on 2026-11-20 on its first run against yardd built
   from 171fee0 (maintainer approved the run), and `e2e-m4c.sh`, whose cleanup now removes Node
-  before restoring `yard.toml`, passed after it.
+  before restoring `yard.toml`, passed after it. 0.1.11 shipped plan 1, the explicit defaults and
+  `yard db`'s removal on 2026-11-21, after seven security review rounds (maintainer approved each):
+  the carried Composer recipe refuses every version a published composer/composer advisory covers
+  (below 2.2.32, and 2.3.0 to 2.11.1), and the `composer` shim's self-update refusal, which guards
+  against a mistake rather than a hostile project, reads arguments as Composer's `global` re-parses
+  them (runtimes spec §21). The maintainer accepted two findings by name: a Composer installed
+  before a later advisory keeps running (doctor is to warn), and Symfony's "Did you mean" prompt can
+  reach self-update once the user answers yes. Before it, on the Mac mini, `e2e-db.sh`,
+  `e2e-composer.sh` (against f3d89f2) and `checklist.sh` (76/77, O1 only for a bundle older than
+  HEAD) passed (maintainer approved the runs).
 - PHP trusts Yard's CA (maintainer, 2026-11-17, from a cURL error 60 found moving the main Mac's
   Herd sites): reconcile writes `php/<v>/ca-bundle.pem` (brew's `ca-certificates` and
   `yard-ca.pem`) once a CA exists, and Yard's `php.ini` names it as `openssl.cafile` and
