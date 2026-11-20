@@ -215,8 +215,11 @@ pub async fn installed_within(
 ) -> BTreeSet<String> {
     let exists = |p: &Path| p.exists();
     let read_link = |p: &Path| std::fs::read_link(p).ok();
-    let mut found: BTreeSet<String> =
-        brew.installed_php(&exists, &read_link).into_iter().map(yard_core::php::formula).collect();
+    let mut found: BTreeSet<String> = brew
+        .installed_php(&exists, &read_link)
+        .iter()
+        .filter_map(|v| yard_core::php::formula(&(*v).into()))
+        .collect();
     for (v, exts) in &yard.extensions {
         found.extend(
             exts.iter().filter(|(_, e)| e.source == ExtSource::Brew).map(|(m, _)| ext_formula(m, *v)),

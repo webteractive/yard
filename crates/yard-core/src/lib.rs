@@ -25,4 +25,4 @@ pub mod tls;
 pub mod tunnel;
 
 pub use paths::Paths;
-pub use php::PhpVersion;
+pub use php::{PhpBuild, PhpVersion};

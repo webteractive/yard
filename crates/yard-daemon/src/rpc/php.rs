@@ -13,7 +13,7 @@ use yard_core::brew::Brew;
 use yard_core::config::yard::ExtSource;
 use yard_core::config::{TomlFile, load_sites, load_yard};
 use yard_core::php::{SUPPORTED, formula};
-use yard_core::{Paths, PhpVersion};
+use yard_core::{Paths, PhpBuild, PhpVersion};
 use yard_core::{generated, ini};
 use yard_proto::methods::{IsolateParams, PhpConfigParams, PhpListParams, PhpParams};
 use yard_proto::{ErrorCode, JobStarted, PhpInfo, SiteInfo, SiteKind, YardError};
@@ -61,17 +61,18 @@ pub(super) async fn list(ctx: &Context, p: PhpListParams) -> Result<Vec<PhpInfo>
 
 pub(super) async fn install(ctx: &Context, p: PhpParams) -> Result<JobStarted, YardError> {
     let v: PhpVersion = p.php.parse()?;
+    let formula = plain_formula(v);
     let already = installed(&ctx.brew).contains(&v);
     // Nothing is asked of brew for a version that is already there.
     if !already {
-        require_trusted(&ctx.brew, &formula(v)).await?;
+        require_trusted(&ctx.brew, &formula).await?;
     }
     let (brew, kegs) = (ctx.brew.brew_bin(), ctx.brew.clone());
     let reconciler = ctx.reconciler.clone();
     Ok(ctx.jobs.start("php-install", move |job: JobCtx| async move {
         if already {
             job.line(format!("PHP {v} is already installed"));
-        } else if let Err(e) = job.run(&brew, &["install", &formula(v)], &Brew::job_env()).await {
+        } else if let Err(e) = job.run(&brew, &["install", &formula], &Brew::job_env()).await {
             // brew exits 1 when it pours a keg but cannot link it, as `php` (8.5) does while a
             // `php@<v>` keg owns `bin/php`. Yard runs PHP from the keg, never brew's links.
             if e.code == ErrorCode::JobCancelled || !installed(&kegs).contains(&v) {
@@ -83,6 +84,11 @@ pub(super) async fn install(ctx: &Context, p: PhpParams) -> Result<JobStarted, Y
         }
         reconciler.reconcile().await.map(|_| ())
     }))
+}
+
+/// brew's formula for a line's plain build, which every supported line has.
+fn plain_formula(v: PhpVersion) -> String {
+    formula(&PhpBuild::from(v)).unwrap_or_default()
 }
 
 /// Refused, before any brew runs, while the version is the default or a site's. The job
@@ -99,7 +105,7 @@ pub(super) async fn uninstall(ctx: &Context, p: PhpParams) -> Result<JobStarted,
     let reconciler = ctx.reconciler.clone();
     Ok(ctx.jobs.start("php-uninstall", move |job: JobCtx| async move {
         refuse_in_use(&paths, v, &installed(&brew))?;
-        job.run(&brew.brew_bin(), &["uninstall", &formula(v)], &Brew::job_env()).await?;
+        job.run(&brew.brew_bin(), &["uninstall", &plain_formula(v)], &Brew::job_env()).await?;
         // Bundled toggles are all that can be left: they go with the version.
         TomlFile::edit(&paths.yard_toml(), |file| Ok(file.remove(&["php", &v.to_string()])))?;
         reconciler.reconcile().await.map(|_| ())
