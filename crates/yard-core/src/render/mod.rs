@@ -350,6 +350,20 @@ mod tests {
         );
     }
 
+    /// A site with no `.yard` needs only the PHP it runs, which `yard init` would not install
+    /// (it names nothing), so the page names the install (runtimes spec §10.2).
+    #[test]
+    fn a_site_with_no_project_file_is_told_the_php_install() {
+        let (p, b) = ctx_parts();
+        let mut site = needs_php("blog", "/code/blog");
+        site.project_file = None;
+        site.needs = vec![yard_proto::Need::Php { php: "8.4-zts".into() }];
+        assert_eq!(
+            page_text(&nginx::setup_page(&ctx(&p, &b), &site)),
+            "blog needs PHP 8.4-zts.\nRun yard php install 8.4-zts to install it.\n"
+        );
+    }
+
     /// Yard never installs emailulator, so the page names its installer, not `yard init`.
     #[test]
     fn setup_page_names_a_manual_command() {

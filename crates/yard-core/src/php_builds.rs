@@ -14,7 +14,7 @@ pub fn installed(
     read_link: &dyn Fn(&Path) -> Option<PathBuf>,
 ) -> Vec<PhpBuild> {
     let _ = paths;
-    brew.installed_php(exists, read_link).into_iter().map(PhpBuild::from).collect()
+    brew.installed_php_builds(exists, read_link)
 }
 
 /// The build's prefix, holding `bin/php`, `sbin/php-fpm`, `bin/phpize` and `bin/php-config`;

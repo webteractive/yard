@@ -413,6 +413,13 @@ fn setup_text(site: &SiteInfo) -> String {
     };
     let list = Need::describe_all(&site.needs);
     let mut text = format!("{} needs {list}.\n", site.name);
+    // With no .yard, the PHP the site runs is its only need, and yard init names none.
+    if site.project_file.is_none()
+        && let [Need::Php { php }] = site.needs.as_slice()
+    {
+        let _ = writeln!(text, "Run yard php install {php} to install it.");
+        return text;
+    }
     // What Yard installs goes through yard init; the rest (emailulator) is the user's to run.
     let (installs, manual): (Vec<Need>, Vec<Need>) = site.needs.iter().cloned().partition(Need::installable);
     if !installs.is_empty() {

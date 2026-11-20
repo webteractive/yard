@@ -1,5 +1,6 @@
 //! Where Homebrew keeps what Yard runs. Yard reads these paths and never writes under them.
 
+use crate::php::BuildKind;
 use crate::{PhpBuild, PhpVersion};
 use std::path::{Path, PathBuf};
 use yard_proto::{ErrorCode, YardError};
@@ -86,8 +87,9 @@ impl Brew {
         self.prefix.join(format!("etc/php/{b}/conf.d"))
     }
 
-    /// The keg for `b`: `opt/php@<b>`, else the plain `opt/php` keg when its Cellar
-    /// version has the same major.minor (that is how the tap ships 8.5).
+    /// The keg for `b`: `opt/php@<b>` (`php@8.4`, `php@8.4-zts`), else the unversioned keg
+    /// (`opt/php` for a plain build, `opt/php-<label>` for a variant) when its Cellar version has
+    /// the build's line, which is how the tap ships 8.5. A user build is never a keg.
     pub fn php_opt(
         &self,
         b: &PhpBuild,
@@ -98,25 +100,41 @@ impl Brew {
             YardError::new(ErrorCode::PhpNotInstalled, format!("PHP {b} is not installed"))
                 .with_hint(format!("yard php install {b}"))
         };
-        if !b.is_plain() {
+        if b.kind() == BuildKind::Path {
             return Err(missing());
         }
-        let v = b.version;
-        let versioned = self.prefix.join(format!("opt/php@{v}"));
+        let versioned = self.prefix.join(format!("opt/php@{b}"));
         if exists(&versioned) {
             return Ok(versioned);
         }
-        let plain = self.prefix.join("opt/php");
-        let plain_version = read_link(&plain)
+        let unversioned = match &b.label {
+            None => self.prefix.join("opt/php"),
+            Some(label) => self.prefix.join(format!("opt/php-{}", label.as_str())),
+        };
+        let line = read_link(&unversioned)
             .and_then(|target| target.file_name().map(|n| n.to_string_lossy().into_owned()))
             .and_then(|full| {
                 let mut parts = full.split('.');
                 Some(format!("{}.{}", parts.next()?, parts.next()?))
             });
-        if exists(&plain) && plain_version.as_deref() == Some(v.to_string().as_str()) {
-            return Ok(plain);
+        if exists(&unversioned) && line.as_deref() == Some(b.version.to_string().as_str()) {
+            return Ok(unversioned);
         }
         Err(missing())
+    }
+
+    /// Every plain and variant build of a supported line whose keg `php_opt` finds, oldest
+    /// first, a line's plain build before its variants.
+    pub fn installed_php_builds(
+        &self,
+        exists: &dyn Fn(&Path) -> bool,
+        read_link: &dyn Fn(&Path) -> Option<PathBuf>,
+    ) -> Vec<PhpBuild> {
+        crate::php::SUPPORTED
+            .into_iter()
+            .flat_map(|v| std::iter::once(PhpBuild::from(v)).chain(PhpBuild::variants(v)))
+            .filter(|b| self.php_opt(b, exists, read_link).is_ok())
+            .collect()
     }
 
     /// Every supported version whose keg `php_opt` finds, oldest first. Read from brew
@@ -164,7 +182,7 @@ impl Brew {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::PhpVersion;
+    use crate::{PhpBuild, PhpVersion};
     use std::collections::{HashMap, HashSet};
     use std::path::{Path, PathBuf};
     use yard_proto::ErrorCode;
@@ -240,6 +258,51 @@ mod tests {
         let e = brew().php_opt(&v("8.5").into(), &ex, &ln).unwrap_err();
         assert_eq!(e.code, ErrorCode::PhpNotInstalled);
         assert_eq!(e.hint.as_deref(), Some("yard php install 8.5"));
+    }
+
+    /// `opt/<keg>` paths that exist, and `opt/<keg>` links into the Cellar at a version.
+    fn fake_kegs(
+        kegs: &[&str],
+        linked: &[(&str, &str)],
+    ) -> (Brew, impl Fn(&Path) -> bool, impl Fn(&Path) -> Option<PathBuf>) {
+        let root = Path::new("/opt/homebrew");
+        let mut present: HashSet<PathBuf> = kegs.iter().map(|k| root.join(k)).collect();
+        present.extend(linked.iter().map(|(k, _)| root.join(k)));
+        let links: HashMap<PathBuf, PathBuf> = linked
+            .iter()
+            .map(|(k, v)| {
+                let formula = k.trim_start_matches("opt/");
+                (root.join(k), PathBuf::from(format!("../Cellar/{formula}/{v}")))
+            })
+            .collect();
+        (brew(), move |p: &Path| present.contains(p), move |p: &Path| links.get(p).cloned())
+    }
+
+    #[test]
+    fn variant_kegs_are_found_and_8_5_reads_its_cellar() {
+        let (brew, exists, read_link) =
+            fake_kegs(&["opt/php@8.4", "opt/php@8.4-zts"], &[("opt/php", "8.5.0"), ("opt/php-zts", "8.5.0")]);
+        let b = |s: &str| s.parse::<PhpBuild>().unwrap();
+        assert!(brew.php_opt(&b("8.4-zts"), &exists, &read_link).unwrap().ends_with("opt/php@8.4-zts"));
+        assert!(brew.php_opt(&b("8.5"), &exists, &read_link).unwrap().ends_with("opt/php"));
+        assert!(brew.php_opt(&b("8.5-zts"), &exists, &read_link).unwrap().ends_with("opt/php-zts"));
+        assert!(brew.php_opt(&b("8.4-debug"), &exists, &read_link).is_err());
+        let names: Vec<String> =
+            brew.installed_php_builds(&exists, &read_link).iter().map(ToString::to_string).collect();
+        assert_eq!(names, ["8.4", "8.4-zts", "8.5", "8.5-zts"]);
+    }
+
+    #[test]
+    fn plain_8_5_is_not_its_zts_keg() {
+        let (brew, exists, read_link) = fake_kegs(&[], &[("opt/php-zts", "8.5.0")]);
+        assert!(brew.php_opt(&"8.5".parse().unwrap(), &exists, &read_link).is_err());
+        assert!(brew.php_opt(&"8.5-zts".parse().unwrap(), &exists, &read_link).is_ok());
+    }
+
+    #[test]
+    fn a_user_build_is_never_a_keg() {
+        let (brew, exists, read_link) = fake_kegs(&["opt/php@8.4-asan"], &[]);
+        assert!(brew.php_opt(&"8.4-asan".parse().unwrap(), &exists, &read_link).is_err());
     }
 
     #[test]

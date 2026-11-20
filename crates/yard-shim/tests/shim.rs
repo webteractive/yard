@@ -101,6 +101,25 @@ fn debug_names_the_version_and_why() {
     assert!(stderr.contains("PHP 7.1") && stderr.contains("site old"), "{stderr}");
 }
 
+/// Review Focus 1: a variant named as the default, not installed, is not the plain build.
+#[test]
+fn a_default_variant_that_is_not_installed_names_its_install() {
+    let s = setup();
+    std::fs::write(s.root.join("yard.toml"), "default_php = \"8.4-zts\"\ndefault_node = \"22\"\n").unwrap();
+    std::fs::write(
+        s.root.join("sites.toml"),
+        format!("[sites.old]\npath = {:?}\n", s.project.display().to_string()),
+    )
+    .unwrap();
+    script(&s.brew.join("opt/php@8.4/bin/php"), "echo PLAIN");
+    let out = run(&s, &[], false);
+    assert_eq!(out.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("PHP 8.4-zts is not installed"), "{stderr}");
+    assert!(stderr.contains("hint: yard php install 8.4-zts"), "{stderr}");
+    assert!(!String::from_utf8_lossy(&out.stdout).contains("PLAIN"));
+}
+
 #[test]
 fn a_missing_version_fails_with_a_hint() {
     let s = setup();

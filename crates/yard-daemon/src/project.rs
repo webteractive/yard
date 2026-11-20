@@ -12,7 +12,7 @@ use yard_core::config::{ServicesConfig, SitesConfig, YardConfig};
 use yard_core::project::{self, IgnoredFiles, Loaded, Projects};
 use yard_core::render::php::ini_loads;
 use yard_core::{Paths, PhpBuild};
-use yard_proto::{ErrorCode, SiteInfo, SiteKind, YardError};
+use yard_proto::{ErrorCode, Need, SiteInfo, SiteKind, YardError};
 
 /// The largest `.yard` Yard reads.
 pub const PROJECT_FILE_MAX: u64 = 64 * 1024;
@@ -79,9 +79,18 @@ pub fn fill_needs(
     let installed = crate::php_builds::installed(paths, brew);
     let mut present: BTreeMap<PhpBuild, BTreeSet<String>> = BTreeMap::new();
     for site in sites {
-        let Some(file) = projects.get(&site.name).and_then(Loaded::ok) else { continue };
         let SiteKind::Php { php, .. } = &site.kind else { continue };
         let Ok(v) = php.parse::<PhpBuild>() else { continue };
+        let Some(file) = projects.get(&site.name).and_then(Loaded::ok) else {
+            // No .yard: the build it runs (the default, or its isolation) is all it needs, so a
+            // default naming one that is not installed puts it on its setup page with the
+            // install, rather than a pool that cannot start (runtimes spec §10.2). A .yard that
+            // does not parse is its own error.
+            if !projects.contains_key(&site.name) && !installed.contains(&v) {
+                site.needs = vec![Need::Php { php: v.to_string() }];
+            }
+            continue;
+        };
         let loaded =
             present.entry(v.clone()).or_insert_with(|| match crate::php_builds::prefix(paths, brew, &v) {
                 Ok(opt) => {
