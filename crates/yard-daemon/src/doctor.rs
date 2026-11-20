@@ -33,7 +33,7 @@ use yard_core::services::{instance_name, plain_line};
 use yard_core::sources::{tap_dir, tap_of};
 use yard_core::tunnel::cloudflared::cert_path;
 use yard_core::tunnel::facts::Facts;
-use yard_core::{Paths, PhpVersion, sites};
+use yard_core::{Paths, PhpBuild, PhpVersion, sites};
 use yard_proto::helper::{HELPER_REVISION, HelperStatus};
 use yard_proto::{
     Check, CheckStatus, DoctorReport, Holder, HolderKind, IgnoredBecause, Need, PortInfo, PortMode,
@@ -72,7 +72,7 @@ pub struct DoctorInput<'a> {
 /// A `None` field could not be worked out because a TOML file does not parse.
 struct View {
     config_error: Option<YardError>,
-    default_php: Option<PhpVersion>,
+    default_php: Option<PhpBuild>,
     tld: Option<String>,
     registry: Option<Registry>,
     /// The resolution warnings, and the sites.
@@ -96,7 +96,7 @@ impl View {
         let snap = state.snapshot.as_ref()?;
         Some(View {
             config_error: None,
-            default_php: snap.yard.default_php,
+            default_php: snap.yard.default_php.clone(),
             tld: Some(snap.tld.clone()),
             registry: Some(snap.registry.clone()),
             sites: Some((snap.resolution.warnings.clone(), snap.resolution.sites.clone())),
@@ -155,7 +155,7 @@ impl View {
         };
         View {
             config_error,
-            default_php: yard.as_ref().ok().and_then(|y| y.default_php),
+            default_php: yard.as_ref().ok().and_then(|y| y.default_php.clone()),
             tld,
             registry: registry.ok(),
             sites,
@@ -190,7 +190,6 @@ pub async fn run(input: DoctorInput<'_>) -> DoctorReport {
         view.config_error = Some(e);
     }
     let exists = |p: &Path| p.exists();
-    let read_link = |p: &Path| std::fs::read_link(p).ok();
     let mut checks = vec![];
 
     let brew_bin = brew.prefix.join("bin/brew");
@@ -210,9 +209,9 @@ pub async fn run(input: DoctorInput<'_>) -> DoctorReport {
             Err(e) => from_error(&id, &e),
         });
     }
-    let installed_php = brew.installed_php(&exists, &read_link);
-    checks.push(match (view.default_php, installed_php.last()) {
-        (Some(v), _) => match brew.php_opt(v, &exists, &read_link) {
+    let installed_php = crate::php_builds::installed(paths, brew);
+    checks.push(match (&view.default_php, installed_php.last()) {
+        (Some(v), _) => match crate::php_builds::prefix(paths, brew, v) {
             Ok(opt) => ok("formula.php", format!("PHP {v}, the default, is at {}", opt.display())),
             Err(e) => from_error("formula.php", &e),
         },
@@ -224,7 +223,7 @@ pub async fn run(input: DoctorInput<'_>) -> DoctorReport {
         ),
         // yard.toml does not parse, so its default is not known; `config` says so.
         (None, Some(newest)) => ok("formula.php", format!("PHP {newest} is installed")),
-        (None, None) => match brew.php_opt(PhpVersion::FIRST_DEFAULT, &exists, &read_link) {
+        (None, None) => match crate::php_builds::prefix(paths, brew, &PhpVersion::FIRST_DEFAULT.into()) {
             Ok(_) => ok("formula.php", "PHP is installed"),
             Err(e) => from_error("formula.php", &e),
         },
@@ -283,11 +282,10 @@ pub async fn run(input: DoctorInput<'_>) -> DoctorReport {
 
     let secured = view.sites.as_ref().is_some_and(|(_, sites)| sites.iter().any(|s| s.secure));
     checks.push(ca(paths, secured, input.security).await);
-    checks.extend(php_ca(paths, &brew.installed_php(&exists, &read_link)));
+    checks.extend(php_ca(paths, &installed_php));
 
     if let Some((_, sites)) = &view.sites {
-        let installed = brew.installed_php(&exists, &read_link);
-        checks.extend(sites.iter().filter_map(|site| php_constraint(site, &installed)));
+        checks.extend(sites.iter().filter_map(|site| php_constraint(site, &installed_php)));
         for site in sites {
             checks.extend(project_checks(site, view.yard.as_ref(), &view.projects));
         }
@@ -354,7 +352,8 @@ pub async fn run(input: DoctorInput<'_>) -> DoctorReport {
     checks.extend(emailulator_checks(&view, input.home));
     checks.extend(tunnel_checks(&input, view.yard.as_ref(), sites).await);
     checks.extend(
-        sources_checks(brew, &trust, view.yard.as_ref(), view.services.as_ref(), &input.client_env).await,
+        sources_checks(paths, brew, &trust, view.yard.as_ref(), view.services.as_ref(), &input.client_env)
+            .await,
     );
     checks.extend(units(&input.units, input.daemon_running));
     DoctorReport { checks }
@@ -641,7 +640,12 @@ fn on_brew_composer(
         })
         .filter(|site| match &site.kind {
             SiteKind::Php { php, .. } => php.parse().is_ok_and(|v| {
-                crate::runtimes::brew_composer_runs(paths, brew, recipe, &crate::runtimes::php_full(brew, v))
+                crate::runtimes::brew_composer_runs(
+                    paths,
+                    brew,
+                    recipe,
+                    &crate::runtimes::php_full(paths, brew, &v),
+                )
             }),
             _ => false,
         })
@@ -894,15 +898,15 @@ async fn ca(paths: &Paths, secured: bool, security: &Path) -> Check {
 /// against a bundle holding it, through the `openssl.cafile` and `curl.cainfo` it really uses
 /// (Yard's `php.ini`, then its `conf.d` in load order, so a user's or a mirrored brew ini that
 /// names another file wins). One ok for all, or `php-ca:<v>` warnings.
-fn php_ca(paths: &Paths, installed: &[PhpVersion]) -> Vec<Check> {
+fn php_ca(paths: &Paths, installed: &[PhpBuild]) -> Vec<Check> {
     let Ok(ca) = std::fs::read_to_string(paths.ca_cert()) else { return vec![] };
     let ca = ca.trim();
     let mut warnings = vec![];
     let mut verified = vec![];
     for v in installed {
-        let Ok(ini) = std::fs::read_to_string(paths.php_ini(*v)) else { continue };
+        let Ok(ini) = std::fs::read_to_string(paths.php_ini(v)) else { continue };
         let mut files = vec![("php.ini".to_string(), ini)];
-        let mut conf_d = crate::reconcile::ini_files(&paths.php_conf_d(*v));
+        let mut conf_d = crate::reconcile::ini_files(&paths.php_conf_d(v));
         conf_d.sort();
         files.extend(conf_d);
         let mut wrong = vec![];
@@ -918,7 +922,7 @@ fn php_ca(paths: &Paths, installed: &[PhpVersion]) -> Vec<Check> {
             }
         }
         if wrong.is_empty() {
-            verified.push(*v);
+            verified.push(v.clone());
             continue;
         }
         let yards = wrong.iter().all(|w| w.starts_with("nothing") || w.contains(" in php.ini "));
@@ -927,7 +931,7 @@ fn php_ca(paths: &Paths, installed: &[PhpVersion]) -> Vec<Check> {
         } else {
             format!(
                 "add the Yard CA to that bundle, or remove the line from {}",
-                paths.php_conf_d(*v).display()
+                paths.php_conf_d(v).display()
             )
         };
         warnings.push(warn(
@@ -940,7 +944,7 @@ fn php_ca(paths: &Paths, installed: &[PhpVersion]) -> Vec<Check> {
         return warnings;
     }
     let bundle = match verified.as_slice() {
-        [one] => paths.php_ca_bundle(*one),
+        [one] => paths.php_ca_bundle(one),
         _ => paths.root().join("php/<version>/ca-bundle.pem"),
     };
     vec![ok(
@@ -954,7 +958,7 @@ fn php_ca(paths: &Paths, installed: &[PhpVersion]) -> Vec<Check> {
     )]
 }
 
-fn list(versions: &[PhpVersion]) -> String {
+fn list(versions: &[PhpBuild]) -> String {
     versions.iter().map(ToString::to_string).collect::<Vec<_>>().join(", ")
 }
 
@@ -968,13 +972,13 @@ fn read_composer_json(file: &Path) -> Option<String> {
 
 /// A warning when a site's `composer.json` `require.php` rules out the version it runs
 /// (spec §4.5: advisory only). Nothing for a constraint Yard cannot read.
-fn php_constraint(site: &SiteInfo, installed: &[PhpVersion]) -> Option<Check> {
+fn php_constraint(site: &SiteInfo, installed: &[PhpBuild]) -> Option<Check> {
     let SiteKind::Php { path, php, .. } = &site.kind else { return None };
     let text = read_composer_json(&Path::new(path).join("composer.json"))?;
     let json: serde_json::Value = serde_json::from_str(&text).ok()?;
     let wanted = json.get("require")?.get("php")?.as_str()?;
-    let runs: PhpVersion = php.parse().ok()?;
-    if satisfies(wanted, runs)? {
+    let runs: PhpBuild = php.parse().ok()?;
+    if satisfies(wanted, runs.version)? {
         return None;
     }
     let hint = match best_version(wanted, installed) {
@@ -990,11 +994,11 @@ fn php_constraint(site: &SiteInfo, installed: &[PhpVersion]) -> Option<Check> {
 /// is gone: `brew uninstall` of an extension leaves its ini, and brew keeps a user's edited
 /// ini, writing its current one beside it as `<file>.default`. Yard skips such a file, but
 /// brew's own `php` warns about it on every run, and nothing else ever removes it.
-fn stale_brew_inis(brew: &Brew, installed: &[PhpVersion]) -> Vec<Check> {
+fn stale_brew_inis(brew: &Brew, installed: &[PhpBuild]) -> Vec<Check> {
     let exists = |p: &Path| p.exists();
     let mut checks = vec![];
     for v in installed {
-        let dir = brew.php_conf_d(*v);
+        let dir = brew.php_conf_d(v);
         for (name, text) in crate::reconcile::ini_files(&dir) {
             let Some((module, gone)) =
                 ini_loads(&text).find(|(_, value)| value.starts_with('/') && !exists(Path::new(value)))
@@ -1036,21 +1040,21 @@ fn project_checks(site: &SiteInfo, yard: Option<&YardConfig>, projects: &Project
         return vec![];
     };
     let id = format!("project-file:{}", site.name);
-    let off: Vec<&str> =
-        match (projects.get(&site.name).and_then(Loaded::ok), yard, php.parse::<PhpVersion>()) {
-            (Some(project), Some(yard), Ok(v)) => project
-                .extensions
-                .iter()
-                .filter(|e| {
-                    yard.extensions
-                        .get(&v)
-                        .and_then(|exts| exts.iter().find(|(k, _)| k.eq_ignore_ascii_case(&e.module)))
-                        .is_some_and(|(_, entry)| !entry.enabled)
-                })
-                .map(|e| e.module.as_str())
-                .collect(),
-            _ => vec![],
-        };
+    let off: Vec<&str> = match (projects.get(&site.name).and_then(Loaded::ok), yard, php.parse::<PhpBuild>())
+    {
+        (Some(project), Some(yard), Ok(v)) => project
+            .extensions
+            .iter()
+            .filter(|e| {
+                yard.extensions
+                    .get(&v)
+                    .and_then(|exts| exts.iter().find(|(k, _)| k.eq_ignore_ascii_case(&e.module)))
+                    .is_some_and(|(_, entry)| !entry.enabled)
+            })
+            .map(|e| e.module.as_str())
+            .collect(),
+        _ => vec![],
+    };
     let mut checks = vec![if let Some(e) = &site.project_error {
         from_error(&id, e)
     } else if !site.needs.is_empty() {
@@ -1637,6 +1641,7 @@ fn askable(brew: &Brew, trust: &Trust, formula: &str) -> bool {
 /// CLI's shell that brew reads and yardd's environment lacks). Brew is only ever asked
 /// questions: doctor never installs, trusts or runs `brew services`.
 async fn sources_checks(
+    paths: &Paths,
     brew: &Brew,
     trust: &Trust,
     yard: Option<&YardConfig>,
@@ -1655,7 +1660,7 @@ async fn sources_checks(
             // Without a readable yard.toml the extensions brew installed are not known: the
             // config check says so.
             if let Some(yard) = yard {
-                for formula in sources::installed(brew, yard, services).await {
+                for formula in sources::installed(paths, brew, yard, services).await {
                     if !store.trusts(&formula) {
                         checks.push(warn(
                             "sources:trust",
@@ -1965,7 +1970,7 @@ mod tests {
     fn brew_with(v: PhpVersion, files: &[(&str, &str)]) -> (tempfile::TempDir, Brew) {
         let dir = tempfile::tempdir().unwrap();
         let brew = Brew::new(dir.path());
-        let conf_d = brew.php_conf_d(v);
+        let conf_d = brew.php_conf_d(&v.into());
         std::fs::create_dir_all(&conf_d).unwrap();
         for (name, text) in files {
             std::fs::write(conf_d.join(name), text).unwrap();
@@ -1983,8 +1988,8 @@ mod tests {
                 ("ext-opcache.ini", "zend_extension=\"opcache.so\"\n"),
             ],
         );
-        let checks = stale_brew_inis(&brew, &[v]);
-        let file = brew.php_conf_d(v).join("20-xdebug.ini");
+        let checks = stale_brew_inis(&brew, &[v.into()]);
+        let file = brew.php_conf_d(&v.into()).join("20-xdebug.ini");
         assert_eq!(checks.len(), 1, "a bare name is PHP's to find: {checks:?}");
         assert_eq!(checks[0].id, "brew-ini:8.4/20-xdebug.ini");
         assert_eq!(checks[0].status, CheckStatus::Warn);
@@ -1999,11 +2004,11 @@ mod tests {
         let so = dir.path().join("opt/phpredis@7.4/redis.so");
         std::fs::create_dir_all(so.parent().unwrap()).unwrap();
         std::fs::write(&so, "").unwrap();
-        let conf_d = brew.php_conf_d(v);
+        let conf_d = brew.php_conf_d(&v.into());
         std::fs::write(conf_d.join("20-redis.ini"), "extension=\"/gone/redis@7.4/redis.so\"\n").unwrap();
         std::fs::write(conf_d.join("20-redis.ini.default"), format!("extension=\"{}\"\n", so.display()))
             .unwrap();
-        let checks = stale_brew_inis(&brew, &[v]);
+        let checks = stale_brew_inis(&brew, &[v.into()]);
         assert_eq!(checks.len(), 1, "{checks:?}");
         assert!(checks[0].message.contains("redis does not load"), "{}", checks[0].message);
         let file = conf_d.join("20-redis.ini");
@@ -2017,9 +2022,9 @@ mod tests {
     fn nothing_is_said_when_every_ini_loads() {
         let v = PhpVersion { major: 8, minor: 4 };
         let (_dir, brew) = brew_with(v, &[("ext-intl.ini", "extension=\"intl.so\"\n")]);
-        assert!(stale_brew_inis(&brew, &[v]).is_empty());
+        assert!(stale_brew_inis(&brew, &[v.into()]).is_empty());
         assert!(
-            stale_brew_inis(&brew, &[PhpVersion { major: 7, minor: 0 }]).is_empty(),
+            stale_brew_inis(&brew, &[PhpVersion { major: 7, minor: 0 }.into()]).is_empty(),
             "no conf.d, nothing to say"
         );
     }

@@ -207,7 +207,7 @@ async fn carry(ctx: &Context, name: &str, other: &SiteEntry, dir: &Path) -> Site
             }
         });
     SiteEntry {
-        php: other.php.or(old_file.and_then(|f| f.php)),
+        php: other.php.clone().or(old_file.and_then(|f| f.php.clone())),
         secure: other.secure.or(old_file.and_then(|f| f.secure)),
         node: other.node.clone().or(old_file.and_then(|f| f.node.clone())),
         docroot: served.filter(|d| d.starts_with(dir)),
@@ -234,9 +234,7 @@ fn detect(ctx: &Context, entry: Option<&SiteEntry>, dir: &Path) -> Result<Detect
         ..e.clone()
     });
     let composer = read_small(&dir.join("composer.json"), COMPOSER_JSON_MAX);
-    let exists = |p: &Path| p.exists();
-    let read_link = |p: &Path| std::fs::read_link(p).ok();
-    let installed = ctx.brew.installed_php(&exists, &read_link);
+    let installed = crate::php_builds::installed(&ctx.paths, &ctx.brew);
     let secure_by_default = load_yard(&ctx.paths)?.0.secure_by_default;
     project::detect(entry.as_ref(), dir, composer.as_deref(), &installed, secure_by_default, &|p| p.is_dir())
 }

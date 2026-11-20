@@ -89,7 +89,7 @@ pub fn resolve(
 
     // The daemon writes a default before it resolves; with none (no PHP installed yet) a
     // site is offered the first default on its setup page.
-    let default_php = cfg.default_php.unwrap_or(crate::PhpVersion::FIRST_DEFAULT);
+    let default_php = cfg.default_php.clone().unwrap_or(crate::PhpVersion::FIRST_DEFAULT.into());
     let mut out = Vec::new();
     for (name, entry) in &sites.sites {
         if !is_site_name(name) {
@@ -121,18 +121,21 @@ pub fn resolve(
                 };
                 let (php, docroot, secure, project_error) = match loaded.map(|l| &l.parsed) {
                     Some(Ok(file)) => (
-                        file.php.unwrap_or(default_php),
+                        file.php.clone().unwrap_or_else(|| default_php.clone()),
                         file.docroot
                             .as_ref()
                             .map_or_else(|| detect_docroot(path, is_dir), |d| under(path, d)),
                         file.secure.unwrap_or(cfg.secure_by_default),
                         None,
                     ),
-                    Some(Err(e)) => {
-                        (default_php, detect_docroot(path, is_dir), cfg.secure_by_default, Some(e.clone()))
-                    }
+                    Some(Err(e)) => (
+                        default_php.clone(),
+                        detect_docroot(path, is_dir),
+                        cfg.secure_by_default,
+                        Some(e.clone()),
+                    ),
                     None => (
-                        entry.php.unwrap_or(default_php),
+                        entry.php.clone().unwrap_or_else(|| default_php.clone()),
                         docroot_for(path, entry.docroot.as_ref()),
                         secure,
                         None,
@@ -224,7 +227,7 @@ mod tests {
 
     fn cfg() -> YardConfig {
         YardConfig {
-            default_php: Some(crate::PhpVersion::FIRST_DEFAULT),
+            default_php: Some(crate::PhpVersion::FIRST_DEFAULT.into()),
             tld: None,
             secure_by_default: false,
             extensions: Default::default(),

@@ -8,7 +8,7 @@ pub mod quote;
 pub mod resolver;
 
 use crate::brew::Brew;
-use crate::{Paths, PhpVersion};
+use crate::{Paths, PhpBuild};
 use std::path::{Path, PathBuf};
 
 pub struct RenderCtx<'a> {
@@ -66,10 +66,10 @@ pub fn overrides_for(paths: &Paths, file: &Path) -> Option<PathBuf> {
     }
     if dir.file_name()? == "conf.d" {
         // Mirrored brew inis and extension inis come from yard.toml's extensions.
-        let v: PhpVersion = dir.parent()?.file_name()?.to_str()?.parse().ok()?;
+        let v: PhpBuild = dir.parent()?.file_name()?.to_str()?.parse().ok()?;
         let name = file.file_name()?.to_str()?;
         let generated = name.starts_with("10-brew-") || name.starts_with("50-");
-        return (dir == paths.php_conf_d(v) && generated).then(|| paths.yard_toml());
+        return (dir == paths.php_conf_d(&v) && generated).then(|| paths.yard_toml());
     }
     if dir == paths.nginx_setup_dir() {
         let name = file.file_stem()?.to_str()?;
@@ -79,9 +79,10 @@ pub fn overrides_for(paths: &Paths, file: &Path) -> Option<PathBuf> {
         let name = file.file_stem()?.to_str()?;
         return Some(paths.nginx_override(name));
     }
-    let v: PhpVersion = dir.file_name()?.to_str()?.parse().ok()?;
-    let generated = file == paths.php_ini(v) || file == paths.fpm_conf(v) || file == paths.php_ca_bundle(v);
-    (dir == paths.php_dir(v) && generated).then(|| paths.php_overrides(v))
+    let v: PhpBuild = dir.file_name()?.to_str()?.parse().ok()?;
+    let generated =
+        file == paths.php_ini(&v) || file == paths.fpm_conf(&v) || file == paths.php_ca_bundle(&v);
+    (dir == paths.php_dir(&v) && generated).then(|| paths.php_overrides(&v))
 }
 
 #[cfg(test)]
@@ -91,7 +92,7 @@ mod tests {
     use crate::config::yard::{ExtEntry, ExtSource};
     use crate::services::Engines;
     use crate::services::engines::InstanceCtx;
-    use crate::{Paths, PhpVersion};
+    use crate::{Paths, PhpBuild};
     use insta::assert_snapshot;
     use std::path::Path;
     use yard_proto::{SiteInfo, SiteKind, SiteSource};
@@ -152,7 +153,7 @@ mod tests {
         }
     }
 
-    fn v(s: &str) -> PhpVersion {
+    fn v(s: &str) -> PhpBuild {
         s.parse().unwrap()
     }
 
@@ -545,18 +546,18 @@ mod tests {
     #[test]
     fn php_ini_8_4() {
         let (p, b) = ctx_parts();
-        assert_snapshot!(php::php_ini(&ctx(&p, &b), v("8.4"), false));
+        assert_snapshot!(php::php_ini(&ctx(&p, &b), &v("8.4"), false));
     }
 
     #[test]
     fn php_ini_names_the_ca_bundle_only_when_there_is_one() {
         let (p, b) = ctx_parts();
         let c = ctx(&p, &b);
-        let bundle = quote::ini_str(&p.php_ca_bundle(v("8.4")).display().to_string());
-        let ini = php::php_ini(&c, v("8.4"), true);
+        let bundle = quote::ini_str(&p.php_ca_bundle(&v("8.4")).display().to_string());
+        let ini = php::php_ini(&c, &v("8.4"), true);
         assert!(ini.contains(&format!("\nopenssl.cafile = {bundle}\n")), "{ini}");
         assert!(ini.contains(&format!("\ncurl.cainfo = {bundle}\n")), "{ini}");
-        let without = php::php_ini(&c, v("8.4"), false);
+        let without = php::php_ini(&c, &v("8.4"), false);
         assert!(!without.contains("openssl.cafile") && !without.contains("curl.cainfo"), "{without}");
     }
 
@@ -566,7 +567,7 @@ mod tests {
         let c = ctx(&p, &b);
         let out = php::ca_bundle(
             &c,
-            v("8.4"),
+            &v("8.4"),
             "-----BEGIN CERTIFICATE-----\nPUBLIC\n-----END CERTIFICATE-----",
             "-----BEGIN CERTIFICATE-----\nYARD\n-----END CERTIFICATE-----\n",
         );
@@ -582,15 +583,15 @@ mod tests {
     #[test]
     fn fpm_conf_8_4() {
         let (p, b) = ctx_parts();
-        assert_snapshot!(php::fpm_conf(&ctx(&p, &b), v("8.4")));
+        assert_snapshot!(php::fpm_conf(&ctx(&p, &b), &v("8.4")));
     }
 
     #[test]
     fn fpm_conf_7_1_has_no_decorate() {
         let (p, b) = ctx_parts();
-        let conf = php::fpm_conf(&ctx(&p, &b), v("7.1"));
+        let conf = php::fpm_conf(&ctx(&p, &b), &v("7.1"));
         assert!(!conf.contains("decorate_workers_output"), "{conf}");
-        assert!(php::fpm_conf(&ctx(&p, &b), v("7.3")).contains("decorate_workers_output = no"));
+        assert!(php::fpm_conf(&ctx(&p, &b), &v("7.3")).contains("decorate_workers_output = no"));
     }
 
     /// libpq's default `gssencmode=prefer` looks for Kerberos credentials on every connect,
@@ -600,7 +601,7 @@ mod tests {
     fn every_pool_turns_off_libpqs_gss_encryption() {
         let (p, b) = ctx_parts();
         for ver in ["7.0", "7.3", "8.4", "8.5"] {
-            let conf = php::fpm_conf(&ctx(&p, &b), v(ver));
+            let conf = php::fpm_conf(&ctx(&p, &b), &v(ver));
             assert!(conf.contains("\nenv[PGGSSENCMODE] = disable\n"), "{ver}: {conf}");
         }
     }
@@ -665,9 +666,9 @@ mod tests {
                 crate::services::engines::HostHeader::Upstream,
                 &p.service_overrides("minio"),
             ),
-            php::fpm_conf(&c, v("8.4")),
-            php::php_ini(&c, v("8.4"), false),
-            php::php_ini(&c, v("8.4"), true),
+            php::fpm_conf(&c, &v("8.4")),
+            php::php_ini(&c, &v("8.4"), false),
+            php::php_ini(&c, &v("8.4"), true),
         ];
         for out in &outputs {
             for line in out.lines().filter(|l| !l.starts_with('#') && !l.starts_with(';')) {
@@ -698,7 +699,7 @@ mod tests {
         ] {
             assert!(out.starts_with("# Generated by Yard — edit "), "{out}");
         }
-        for out in [php::php_ini(&c, v("8.4"), false), php::fpm_conf(&c, v("8.4"))] {
+        for out in [php::php_ini(&c, &v("8.4"), false), php::fpm_conf(&c, &v("8.4"))] {
             assert!(out.starts_with("; Generated by Yard — edit "), "{out}");
         }
         assert!(nginx::default_index(&c, &[]).starts_with("<!-- Generated by Yard — edit "));
@@ -727,11 +728,11 @@ mod tests {
             (p.nginx_service("emailulator"), nginx::mail_host(&c, &mail(true, false))),
             (p.dnsmasq_conf(), dnsmasq::dnsmasq_conf(&c, 53535)),
             (p.nginx_setup_page("ee"), nginx::setup_page(&c, &needs_php("ee", "/code/ee"))),
-            (p.php_ini(v("8.4")), php::php_ini(&c, v("8.4"), false)),
-            (p.php_ca_bundle(v("8.4")), php::ca_bundle(&c, v("8.4"), "BASE\n", "CA\n")),
-            (p.fpm_conf(v("8.4")), php::fpm_conf(&c, v("8.4"))),
+            (p.php_ini(&v("8.4")), php::php_ini(&c, &v("8.4"), false)),
+            (p.php_ca_bundle(&v("8.4")), php::ca_bundle(&c, &v("8.4"), "BASE\n", "CA\n")),
+            (p.fpm_conf(&v("8.4")), php::fpm_conf(&c, &v("8.4"))),
             (
-                p.php_conf_d(v("8.4")).join("50-redis.ini"),
+                p.php_conf_d(&v("8.4")).join("50-redis.ini"),
                 php::ext_ini(
                     &c,
                     "redis",
@@ -741,7 +742,7 @@ mod tests {
                 .unwrap(),
             ),
             (
-                p.php_conf_d(v("8.4")).join("10-brew-ext-opcache.ini"),
+                p.php_conf_d(&v("8.4")).join("10-brew-ext-opcache.ini"),
                 php::brew_inis(&c, &[("ext-opcache.ini".into(), "x\n".into())], &Default::default())
                     .remove("10-brew-ext-opcache.ini")
                     .unwrap(),
@@ -781,6 +782,6 @@ mod tests {
             Some(p.service_overrides("valkey"))
         );
         assert_eq!(overrides_for(&p, &p.yard_toml()), None);
-        assert_eq!(overrides_for(&p, &p.php_overrides(v("8.4"))), None);
+        assert_eq!(overrides_for(&p, &p.php_overrides(&v("8.4"))), None);
     }
 }

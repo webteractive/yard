@@ -33,7 +33,7 @@ use yard_core::shim::{
     NODE_SHIMS, ShimCommand, Source, WAKE_SHIMS, command, node_command, resolve_node, resolve_version,
     site_at,
 };
-use yard_core::{Paths, PhpVersion};
+use yard_core::{Paths, PhpBuild};
 use yard_proto::{ErrorCode, YardError};
 
 fn main() -> ExitCode {
@@ -130,7 +130,7 @@ struct Php {
     broken: Option<YardError>,
     sites: SitesConfig,
     cwd: PathBuf,
-    v: PhpVersion,
+    v: PhpBuild,
     source: Source,
     brew: Brew,
     opt: PathBuf,
@@ -183,27 +183,28 @@ impl Php {
             eprintln!("yard-shim: {name} runs PHP {v} ({source})");
         }
         let brew = Brew::from_env(&exists)?;
-        let opt = brew.php_opt(v, &exists, &|p| std::fs::read_link(p).ok()).map_err(|e| match &source {
-            // The project asks for it, so `yard init` there is what installs it.
-            Source::Project(file) | Source::Managed(file) => YardError::new(
-                ErrorCode::FormulaMissing,
-                format!("PHP {v} is not installed ({})", file.display()),
-            )
-            .with_hint("yard init"),
-            _ => e,
-        })?;
+        let opt = yard_core::php_builds::prefix(&paths, &brew, &v, &exists, &|p| std::fs::read_link(p).ok())
+            .map_err(|e| match &source {
+                // The project asks for it, so `yard init` there is what installs it.
+                Source::Project(file) | Source::Managed(file) => YardError::new(
+                    ErrorCode::FormulaMissing,
+                    format!("PHP {v} is not installed ({})", file.display()),
+                )
+                .with_hint("yard init"),
+                _ => e,
+            })?;
         Ok(Php { paths, yard, broken, sites, cwd, v, source, brew, opt })
     }
 
     fn command(&self, name: &str) -> Result<ShimCommand, YardError> {
         let inherited = std::env::var_os("PATH").unwrap_or_default();
-        command(name, self.v, &self.opt, &self.paths, &inherited, &exists)
+        command(name, &self.v, &self.opt, &self.paths, &inherited, &exists)
     }
 
     /// The keg's full version (`7.1.33`), or `x.y.0` when its link cannot be read.
     fn full(&self) -> RuntimeVersion {
         let target = std::fs::read_link(&self.opt).ok().map(|t| t.to_string_lossy().into_owned());
-        php_full_or_zero(target.as_deref().and_then(full_version).as_deref(), self.v)
+        php_full_or_zero(target.as_deref().and_then(full_version).as_deref(), self.v.version)
     }
 
     /// Asks yardd to wake the site's services first when `wakes` and `run/sleeping` lists

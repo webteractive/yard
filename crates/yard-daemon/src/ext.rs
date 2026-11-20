@@ -13,7 +13,7 @@ use yard_core::config::TomlFile;
 use yard_core::config::yard::{ExtEntry, ExtSource};
 use yard_core::render::php::pecl_user_config;
 use yard_core::shim::child_path;
-use yard_core::{Paths, PhpVersion, generated};
+use yard_core::{Paths, PhpBuild, generated};
 use yard_proto::{ErrorCode, YardError};
 
 /// The modules `php -m` lists under `[PHP Modules]` and `[Zend Modules]`, lowercased.
@@ -37,7 +37,7 @@ pub struct Add {
     pub paths: Paths,
     pub brew: Brew,
     pub reconciler: Arc<Reconciler>,
-    pub v: PhpVersion,
+    pub v: PhpBuild,
     /// The version's keg, whose `pecl` and `php` are used.
     pub opt: PathBuf,
     pub module: String,
@@ -50,7 +50,7 @@ pub struct Add {
 impl Add {
     /// The job body: install, record, reconcile, verify.
     pub async fn run(self, job: JobCtx) -> Result<(), YardError> {
-        let (v, module) = (self.v, self.module.as_str());
+        let (v, module) = (&self.v, self.module.as_str());
         let keg_path = keg_path(&self.brew, &self.opt);
         // pecl builds against PHP's headers, which include brew's (pcre2.h).
         let prefix = self.brew.prefix.display();
@@ -73,7 +73,7 @@ impl Add {
             }
             None => {
                 let brew = self.brew.brew_bin();
-                let formula = crate::sources::ext_formula(module, v);
+                let formula = crate::sources::ext_formula(module, v.version);
                 let found = match &self.release {
                     Some(_) => false,
                     None => job.capture(&brew, &["info", "--formula", &formula], &Brew::job_env()).await?.0,
@@ -176,7 +176,7 @@ impl Add {
 
     /// Copies a `.so` into `php/<v>/ext/`, so the user's file can move or change.
     fn copy(&self, src: &Path) -> Result<PathBuf, YardError> {
-        let dir = self.paths.php_dir(self.v).join("ext");
+        let dir = self.paths.php_dir(&self.v).join("ext");
         let dst = dir.join(src.file_name().unwrap_or_default());
         std::fs::create_dir_all(&dir).and_then(|()| std::fs::copy(src, &dst)).map_err(|e| {
             YardError::internal(format!("cannot copy {} to {}: {e}", src.display(), dst.display()))
@@ -191,7 +191,7 @@ pub struct Remove {
     pub paths: Paths,
     pub brew: Brew,
     pub reconciler: Arc<Reconciler>,
-    pub v: PhpVersion,
+    pub v: PhpBuild,
     pub opt: PathBuf,
     pub module: String,
     pub entry: ExtEntry,
@@ -199,10 +199,10 @@ pub struct Remove {
 
 impl Remove {
     pub async fn run(self, job: JobCtx) -> Result<(), YardError> {
-        let (v, module) = (self.v, self.module.as_str());
+        let (v, module) = (&self.v, self.module.as_str());
         match self.entry.source {
             ExtSource::Brew => {
-                let formula = format!("shivammathur/extensions/{module}@{v}");
+                let formula = format!("shivammathur/extensions/{module}@{}", v.version);
                 job.run(&self.brew.brew_bin(), &["uninstall", &formula], &Brew::job_env()).await?;
             }
             ExtSource::Pecl => {
@@ -248,7 +248,7 @@ fn keg_path(brew: &Brew, opt: &Path) -> String {
 /// only notes that it cannot enable the extension instead of editing brew's php.ini;
 /// Yard writes the ini that loads it (`render::php::pecl_user_config` says why `-d`/`-D`
 /// cannot do this).
-fn pecl_conf(paths: &Paths, v: PhpVersion) -> Result<String, YardError> {
+fn pecl_conf(paths: &Paths, v: &PhpBuild) -> Result<String, YardError> {
     let conf = paths.php_dir(v).join("pecl.conf");
     let text = pecl_user_config(&paths.php_dir(v).join("pecl-php.ini"));
     generated::write_atomic(&conf, &text)

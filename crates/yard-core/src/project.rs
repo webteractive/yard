@@ -9,7 +9,7 @@ use crate::node::{NodeSpec, parse_spec};
 use crate::runtimes::version::VersionSpec;
 use crate::services::engines::{EngineKey, Engines, instance_name, versioned_lines};
 use crate::sites::detect_docroot;
-use crate::{Paths, PhpVersion};
+use crate::{Paths, PhpBuild};
 use serde::Deserialize;
 use std::collections::BTreeMap;
 use std::path::{Component, Path, PathBuf};
@@ -21,7 +21,7 @@ pub const FILE: &str = ".yard";
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct ProjectFile {
-    pub php: Option<PhpVersion>,
+    pub php: Option<PhpBuild>,
     /// The Node spec the project and every directory under it runs (M4c spec §5).
     pub node: Option<NodeSpec>,
     /// Relative to the project, and inside it.
@@ -95,7 +95,7 @@ pub type IgnoredFiles = BTreeMap<String, Ignored>;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Raw {
-    php: Option<PhpVersion>,
+    php: Option<PhpBuild>,
     node: Option<Spanned<String>>,
     docroot: Option<Spanned<PathBuf>>,
     secure: Option<bool>,
@@ -287,12 +287,12 @@ fn inside(path: &Path) -> bool {
 /// `yard.toml` manages, so every other listed extension is a need until PHP is there.
 pub fn needs(
     file: &ProjectFile,
-    v: PhpVersion,
-    installed: &[PhpVersion],
+    v: &PhpBuild,
+    installed: &[PhpBuild],
     has_ext: &dyn Fn(&str) -> bool,
 ) -> Vec<Need> {
     let php = v.to_string();
-    let missing_php = (!installed.contains(&v)).then(|| Need::Php { php: php.clone() });
+    let missing_php = (!installed.contains(v)).then(|| Need::Php { php: php.clone() });
     let missing_exts = file
         .extensions
         .iter()
@@ -354,7 +354,7 @@ pub fn managed_header(name: &str) -> String {
 /// What `yard init` can tell about a project, never guessed (project-file spec §6).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Detected {
-    pub php: Option<PhpVersion>,
+    pub php: Option<PhpBuild>,
     /// Relative to the project; `.` for its root.
     pub docroot: PathBuf,
     /// `None` leaves HTTPS to each teammate's `secure_by_default`.
@@ -374,11 +374,11 @@ pub fn detect(
     entry: Option<&SiteEntry>,
     project: &Path,
     composer_json: Option<&str>,
-    installed: &[PhpVersion],
+    installed: &[PhpBuild],
     secure_by_default: bool,
     is_dir: &dyn Fn(&Path) -> bool,
 ) -> Result<Detected, YardError> {
-    let php = entry.and_then(|e| e.php).or_else(|| {
+    let php = entry.and_then(|e| e.php.clone()).or_else(|| {
         let json: serde_json::Value = serde_json::from_str(composer_json?).ok()?;
         best_version(json.get("require")?.get("php")?.as_str()?, installed).map(|(v, _)| v)
     });
@@ -447,7 +447,7 @@ fn render_runtimes(d: &Detected) -> String {
 
 fn render_keys(d: &Detected) -> String {
     let mut out = String::new();
-    if let Some(v) = d.php {
+    if let Some(v) = &d.php {
         out.push_str(&format!("php = \"{v}\"\n"));
     }
     if let Some(spec) = &d.node {
@@ -491,7 +491,7 @@ pub fn to_committed(text: &str) -> Result<String, YardError> {
 /// comment: `php`, `node` and `secure` only when detected, `docroot` always.
 pub fn rewrite(existing: &str, d: &Detected) -> Result<String, YardError> {
     let mut doc = edit_doc(existing)?;
-    if let Some(v) = d.php {
+    if let Some(v) = &d.php {
         doc["php"] = toml_edit::value(v.to_string());
     }
     if let Some(spec) = &d.node {
@@ -743,24 +743,24 @@ mod tests {
 
     #[test]
     fn needs_table() {
-        let v = |s: &str| s.parse::<crate::PhpVersion>().unwrap();
+        let v = |s: &str| s.parse::<crate::PhpBuild>().unwrap();
         let file = parse_ok("php = \"7.3\"\nextensions = [\"redis\"]\n");
         let php = Need::Php { php: "7.3".into() };
         let redis = Need::Extension { name: "redis".into(), php: "7.3".into() };
         // Missing PHP: what yard.toml manages for it is known, compiled-in modules are not.
-        assert_eq!(needs(&file, v("7.3"), &[v("8.4")], &|_| false), [php.clone(), redis.clone()]);
-        assert_eq!(needs(&file, v("7.3"), &[v("8.4")], &|m| m == "redis"), [php]);
-        assert_eq!(needs(&file, v("7.3"), &[v("7.3")], &|m| m == "redis"), []);
-        assert_eq!(needs(&file, v("7.3"), &[v("7.3")], &|_| false), [redis]);
+        assert_eq!(needs(&file, &v("7.3"), &[v("8.4")], &|_| false), [php.clone(), redis.clone()]);
+        assert_eq!(needs(&file, &v("7.3"), &[v("8.4")], &|m| m == "redis"), [php]);
+        assert_eq!(needs(&file, &v("7.3"), &[v("7.3")], &|m| m == "redis"), []);
+        assert_eq!(needs(&file, &v("7.3"), &[v("7.3")], &|_| false), [redis]);
         let pinned = parse_ok("extensions = [\"xdebug-2.9.8\"]\n");
         assert_eq!(
-            needs(&pinned, v("8.4"), &[v("8.4")], &|_| false),
+            needs(&pinned, &v("8.4"), &[v("8.4")], &|_| false),
             [Need::Extension { name: "xdebug-2.9.8".into(), php: "8.4".into() }]
         );
-        assert_eq!(needs(&pinned, v("8.4"), &[v("8.4")], &|m| m == "xdebug"), []);
+        assert_eq!(needs(&pinned, &v("8.4"), &[v("8.4")], &|m| m == "xdebug"), []);
     }
 
-    fn v(s: &str) -> crate::PhpVersion {
+    fn v(s: &str) -> crate::PhpBuild {
         s.parse().unwrap()
     }
 
@@ -1090,7 +1090,7 @@ mod tests {
         };
         let out = rewrite(existing, &d).unwrap();
         let f = parse(&out, Path::new(FILE)).unwrap();
-        assert_eq!((f.php, f.docroot.as_deref()), (Some(v("7.3")), Some(Path::new("public"))));
+        assert_eq!((f.php.clone(), f.docroot.as_deref()), (Some(v("7.3")), Some(Path::new("public"))));
         assert_eq!(modules(&f), ["redis"]);
         assert!(out.starts_with("# ours\n"), "{out}");
         // A key detection does not produce is kept.
@@ -1192,7 +1192,7 @@ mod tests {
         ]);
         let (p, ignored) = load_files(sites, &files);
         assert_eq!(p.keys().collect::<Vec<_>>(), ["app", "broken", "ee"]);
-        assert_eq!((p["ee"].kind, p["ee"].ok().unwrap().php), (FileKind::Committed, Some(v("7.3"))));
+        assert_eq!((p["ee"].kind, p["ee"].ok().unwrap().php.clone()), (FileKind::Committed, Some(v("7.3"))));
         assert_eq!(p["ee"].file, PathBuf::from("/code/ee/.yard"));
         assert_eq!(ignored["ee"].file, PathBuf::from("/r/sites/ee/.yard"));
         assert_eq!(ignored["ee"].because, IgnoredBecause::Committed);

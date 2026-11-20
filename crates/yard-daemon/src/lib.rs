@@ -19,6 +19,7 @@ pub mod modules;
 pub mod nginx;
 pub mod node;
 pub mod orphans;
+pub mod php_builds;
 pub mod php_ca;
 pub mod portscan;
 pub mod privileged;

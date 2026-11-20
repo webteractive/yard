@@ -280,7 +280,7 @@ async fn opened_files_are_yard_cores_paths(cx: &mut TestAppContext) {
     let (_fake, env) = env(cx);
     let paths = env.paths();
     let v84 = "8.4".parse().unwrap();
-    assert_eq!(super::php::overrides_file(&env, "8.4"), Some(paths.php_overrides(v84)));
+    assert_eq!(super::php::overrides_file(&env, "8.4"), Some(paths.php_overrides(&v84)));
     assert_eq!(super::logs::log_file(&paths, Some("nginx")), paths.log("nginx"));
     assert_eq!(super::logs::log_file(&paths, None), paths.logs_dir());
 }

@@ -40,7 +40,7 @@ use yard_core::services::sleep::effective_sleep;
 use yard_core::shim::SHIMS;
 use yard_core::sites;
 use yard_core::tls::{LEAF_DAYS, needs_issue};
-use yard_core::{Paths, PhpVersion};
+use yard_core::{Paths, PhpBuild};
 use yard_proto::{
     CaInfo, ErrorCode, Event, PortMode, PortRef, Profile, SiteInfo, SiteKind, UnitState, YardError,
 };
@@ -564,11 +564,9 @@ impl Reconciler {
         // Pools run for the versions sites use; every installed version gets its inis, so
         // the CLI shims load the same extensions and overrides.
         let versions = php_versions(&resolution.sites);
-        let exists = |p: &Path| p.exists();
-        let read_link = |p: &Path| std::fs::read_link(p).ok();
-        let mut inis: BTreeSet<PhpVersion> =
-            state.brew.installed_php(&exists, &read_link).into_iter().collect();
-        inis.extend(versions.iter().copied());
+        let mut inis: BTreeSet<PhpBuild> =
+            crate::php_builds::installed(&paths, &state.brew).into_iter().collect();
+        inis.extend(versions.iter().cloned());
         let mut rendered = BTreeMap::new();
         rendered.insert(paths.nginx_conf(), nginx_main(&ctx));
         rendered.insert(paths.nginx_default_index(), default_index(&ctx, &resolution.sites));
@@ -606,13 +604,13 @@ impl Reconciler {
         let ca_inputs = crate::php_ca::read(&paths, &state.brew);
         for v in &inis {
             if let Some(ca) = &ca_inputs {
-                rendered.insert(paths.php_ca_bundle(*v), ca_bundle(&ctx, *v, &ca.public, &ca.ca));
+                rendered.insert(paths.php_ca_bundle(v), ca_bundle(&ctx, v, &ca.public, &ca.ca));
             }
-            rendered.insert(paths.php_ini(*v), php_ini(&ctx, *v, ca_inputs.is_some()));
-            rendered.insert(paths.fpm_conf(*v), fpm_conf(&ctx, *v));
+            rendered.insert(paths.php_ini(v), php_ini(&ctx, v, ca_inputs.is_some()));
+            rendered.insert(paths.fpm_conf(v), fpm_conf(&ctx, v));
             let exts = yard.extensions.get(v).unwrap_or(&no_exts);
-            let conf_d = paths.php_conf_d(*v);
-            let brew_files = brew_conf_d(&state.brew.php_conf_d(*v));
+            let conf_d = paths.php_conf_d(v);
+            let brew_files = brew_conf_d(&state.brew.php_conf_d(v));
             for (name, text) in brew_inis(&ctx, &brew_files, exts) {
                 rendered.insert(conf_d.join(name), text);
             }
@@ -776,17 +774,17 @@ impl Reconciler {
             restart.push("dnsmasq".to_string());
         }
         for v in &versions {
-            let opt = match state.brew.php_opt(*v, &exists, &read_link) {
+            let opt = match crate::php_builds::prefix(&paths, &state.brew, v) {
                 Ok(opt) => opt,
                 Err(e) => {
                     report.warnings.push(describe(&e));
                     continue;
                 }
             };
-            let name = fpm_unit(*v);
-            let conf_d = paths.php_conf_d(*v);
-            if changed.contains(&paths.fpm_conf(*v))
-                || changed.contains(&paths.php_ini(*v))
+            let name = fpm_unit(v);
+            let conf_d = paths.php_conf_d(v);
+            if changed.contains(&paths.fpm_conf(v))
+                || changed.contains(&paths.php_ini(v))
                 || changed.iter().any(|p| p.starts_with(&conf_d))
             {
                 restart.push(name.clone());
@@ -797,12 +795,12 @@ impl Reconciler {
                 args: vec![
                     "--nodaemonize".into(),
                     "-y".into(),
-                    paths.fpm_conf(*v).into(),
+                    paths.fpm_conf(v).into(),
                     "-c".into(),
-                    paths.php_ini(*v).into(),
+                    paths.php_ini(v).into(),
                 ],
-                env: php_fpm_env(&ctx, *v),
-                health: Health::Unix(paths.fpm_socket(*v)),
+                env: php_fpm_env(&ctx, v),
+                health: Health::Unix(paths.fpm_socket(v)),
                 ports: vec![],
                 reload: Reload::Signal(libc::SIGUSR2),
                 stop: libc::SIGTERM,
@@ -884,8 +882,7 @@ impl Reconciler {
         self.supervisor.sockets().release_except(&inherit);
         // nginx sends a new pool's sites to its socket as soon as it reloads, and its call
         // returns: a request in between is a 502. So a pool this pass started listens first.
-        let pools: Vec<String> =
-            versions.iter().map(|v| fpm_unit(*v)).filter(|n| started.contains(n)).collect();
+        let pools: Vec<String> = versions.iter().map(fpm_unit).filter(|n| started.contains(n)).collect();
         await_pools(&self.supervisor, &pools, &mut report).await;
         for name in restart.iter().filter(|n| existing.contains(*n) && !started.contains(*n)) {
             if let Err(e) = self.supervisor.restart(name).await {
@@ -1085,12 +1082,12 @@ fn console_overrides(paths: &Paths, instance: &str, own: bool) -> std::path::Pat
     if own { paths.service_overrides(instance) } else { paths.nginx_override(instance) }
 }
 
-pub fn fpm_unit(v: PhpVersion) -> String {
+pub fn fpm_unit(v: &PhpBuild) -> String {
     format!("php-fpm-{v}")
 }
 
 /// The versions served sites run; a site on its setup page runs none.
-fn php_versions(sites: &[SiteInfo]) -> BTreeSet<PhpVersion> {
+fn php_versions(sites: &[SiteInfo]) -> BTreeSet<PhpBuild> {
     sites
         .iter()
         .filter(|s| !s.needs_setup())
@@ -1312,7 +1309,7 @@ fn subdirs(dir: &Path) -> Vec<PathBuf> {
 fn prepare_dirs(
     paths: &Paths,
     sites: &[SiteInfo],
-    versions: &BTreeSet<PhpVersion>,
+    versions: &BTreeSet<PhpBuild>,
     engines: &Engines,
     services: &ServicesConfig,
     mail: bool,
@@ -1345,7 +1342,7 @@ fn prepare_dirs(
         generated::ensure_user_file(&paths.nginx_override(MAIL_HOST_LABEL), USER_OWNED_NGINX)?;
     }
     for v in versions {
-        generated::ensure_user_file(&paths.php_overrides(*v), USER_OWNED_INI)?;
+        generated::ensure_user_file(&paths.php_overrides(v), USER_OWNED_INI)?;
     }
     for (instance, entry) in &services.services {
         let Some(engine) = engines.get(entry.engine.as_str()) else { continue };
@@ -1399,6 +1396,12 @@ fn io_error(e: std::io::Error) -> YardError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_builds_pool_is_a_unit_of_its_own() {
+        assert_eq!(fpm_unit(&"8.4-zts".parse().unwrap()), "php-fpm-8.4-zts");
+        assert_eq!(fpm_unit(&"8.4".parse().unwrap()), "php-fpm-8.4");
+    }
 
     #[test]
     fn a_missing_keg_names_the_command_that_fixes_it() {

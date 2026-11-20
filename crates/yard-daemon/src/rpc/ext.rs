@@ -10,7 +10,7 @@ use crate::sources::{ext_formula, require_trusted_if_listed};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use toml_edit::{InlineTable, value};
-use yard_core::PhpVersion;
+use yard_core::PhpBuild;
 use yard_core::config::yard::{ExtEntry, ExtSource, parse_ext_name, valid_ext_name};
 use yard_core::config::{TomlFile, load_yard};
 use yard_core::render::php::ini_loads;
@@ -51,14 +51,12 @@ pub(super) async fn add(ctx: &Context, p: ExtAddParams) -> Result<JobStarted, Ya
         return Err(bad(format!("{module} is already added for PHP {v}"))
             .with_hint(format!("yard ext enable {module} --php {v}")));
     }
-    let exists = |p: &Path| p.exists();
-    let read_link = |p: &Path| std::fs::read_link(p).ok();
-    let opt = ctx.brew.php_opt(v, &exists, &read_link)?;
+    let opt = crate::php_builds::prefix(&ctx.paths, &ctx.brew, &v)?;
     // The job tries brew's formula first unless the extension is a file or a pinned pecl
     // release, and builds with pecl when brew has none: the gate stands in front of a
     // formula brew has.
     if so.is_none() && release.is_none() {
-        require_trusted_if_listed(&ctx.brew, &ext_formula(&module, v)).await?;
+        require_trusted_if_listed(&ctx.brew, &ext_formula(&module, v.version)).await?;
     }
     let add = Add {
         paths: ctx.paths.clone(),
@@ -73,24 +71,22 @@ pub(super) async fn add(ctx: &Context, p: ExtAddParams) -> Result<JobStarted, Ya
     Ok(ctx.jobs.start("ext-add", move |job| add.run(job)))
 }
 
-fn not_found(name: &str, v: PhpVersion) -> YardError {
+fn not_found(name: &str, v: &PhpBuild) -> YardError {
     YardError::new(ErrorCode::ExtNotFound, format!("{name} is not added for PHP {v}"))
         .with_hint(format!("yard ext add {name} --php {v}"))
 }
 
 /// The extensions `yard.toml` manages for `v`.
-fn managed(ctx: &Context, v: PhpVersion) -> Result<BTreeMap<String, ExtEntry>, YardError> {
-    Ok(load_yard(&ctx.paths)?.0.extensions.remove(&v).unwrap_or_default())
+fn managed(ctx: &Context, v: &PhpBuild) -> Result<BTreeMap<String, ExtEntry>, YardError> {
+    Ok(load_yard(&ctx.paths)?.0.extensions.remove(v).unwrap_or_default())
 }
 
 /// Modules brew's `conf.d` loads for `v` that `exts` does not manage, each with where it
 /// comes from: `brew` when it loads by absolute path from under brew's prefix but outside
 /// PHP's own keg (an extension formula's keg), else `bundled`.
-fn bundled(ctx: &Context, v: PhpVersion, exts: &BTreeMap<String, ExtEntry>) -> BTreeMap<String, ExtSource> {
+fn bundled(ctx: &Context, v: &PhpBuild, exts: &BTreeMap<String, ExtEntry>) -> BTreeMap<String, ExtSource> {
     let prefix = &ctx.brew.prefix;
-    let keg = ctx
-        .brew
-        .php_opt(v, &|p: &Path| p.exists(), &|p: &Path| std::fs::read_link(p).ok())
+    let keg = crate::php_builds::prefix(&ctx.paths, &ctx.brew, v)
         .ok()
         .and_then(|opt| opt.file_name().map(|n| n.to_os_string()));
     let own: Vec<PathBuf> =
@@ -112,12 +108,12 @@ fn bundled(ctx: &Context, v: PhpVersion, exts: &BTreeMap<String, ExtEntry>) -> B
 
 pub(super) fn list(ctx: &Context, p: ExtListParams) -> Result<Vec<ExtInfo>, YardError> {
     let v = config_version(ctx, p.php.as_deref())?;
-    let exts = managed(ctx, v)?;
+    let exts = managed(ctx, &v)?;
     let mut rows: Vec<ExtInfo> = exts
         .iter()
         .map(|(name, e)| ExtInfo { name: name.clone(), source: e.source.name().into(), enabled: e.enabled })
         .collect();
-    rows.extend(bundled(ctx, v, &exts).into_iter().map(|(name, source)| ExtInfo {
+    rows.extend(bundled(ctx, &v, &exts).into_iter().map(|(name, source)| ExtInfo {
         name,
         source: source.name().into(),
         enabled: true,
@@ -130,8 +126,8 @@ pub(super) fn list(ctx: &Context, p: ExtListParams) -> Result<Vec<ExtInfo>, Yard
 /// and enabled again by dropping it.
 pub(super) async fn toggle(ctx: &Context, p: ExtParams, on: bool) -> Result<(), YardError> {
     let v = config_version(ctx, p.php.as_deref())?;
-    let exts = managed(ctx, v)?;
-    let others = bundled(ctx, v, &exts);
+    let exts = managed(ctx, &v)?;
+    let others = bundled(ctx, &v, &exts);
     // Names match in any case: `yard ext disable OPcache` means opcache.
     let name =
         exts.keys().chain(others.keys()).find(|n| n.eq_ignore_ascii_case(&p.name)).cloned().unwrap_or(p.name);
@@ -169,7 +165,7 @@ pub(super) async fn toggle(ctx: &Context, p: ExtParams, on: bool) -> Result<(), 
                 table.insert("enabled", false.into());
                 file.set(&keys, value(table));
             }
-            None => return Err(not_found(&name, v)),
+            None => return Err(not_found(&name, &v)),
         }
         Ok(())
     })?;
@@ -183,16 +179,14 @@ pub(super) async fn xdebug(ctx: &Context, p: XdebugParams) -> Result<(), YardErr
 
 pub(super) fn remove(ctx: &Context, p: ExtParams) -> Result<JobStarted, YardError> {
     let v = config_version(ctx, p.php.as_deref())?;
-    let Some(entry) = managed(ctx, v)?.remove(&p.name) else {
-        return Err(not_found(&p.name, v));
+    let Some(entry) = managed(ctx, &v)?.remove(&p.name) else {
+        return Err(not_found(&p.name, &v));
     };
     if entry.source == ExtSource::Bundled {
         return Err(bad(format!("{} comes with PHP, so it cannot be removed", p.name))
             .with_hint(format!("yard ext disable {} --php {v}", p.name)));
     }
-    let exists = |p: &Path| p.exists();
-    let read_link = |p: &Path| std::fs::read_link(p).ok();
-    let opt = ctx.brew.php_opt(v, &exists, &read_link)?;
+    let opt = crate::php_builds::prefix(&ctx.paths, &ctx.brew, &v)?;
     let remove = Remove {
         paths: ctx.paths.clone(),
         brew: ctx.brew.clone(),

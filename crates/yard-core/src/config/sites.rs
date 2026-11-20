@@ -22,7 +22,7 @@ pub struct SiteEntry {
     /// Present for a proxied site.
     pub proxy: Option<String>,
     /// `yard isolate`: the PHP version this site runs instead of the default.
-    pub php: Option<crate::PhpVersion>,
+    pub php: Option<crate::PhpBuild>,
     /// `yard secure` / `unsecure`; absent follows `secure_by_default` in `yard.toml`.
     pub secure: Option<bool>,
     /// `yard node use`: the Node spec this site runs, unless a `.yard` or `.nvmrc` says.

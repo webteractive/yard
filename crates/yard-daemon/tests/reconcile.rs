@@ -151,9 +151,11 @@ async fn first_reconcile_writes_configs_and_starts_units() {
 
     let report = e.rec.reconcile().await.unwrap();
     assert!(report.written.contains(&e.conf("blog")), "{report:?}");
-    for file in
-        [e.conf("blog"), e.fx.paths.fpm_conf(yard_core::PhpVersion::FIRST_DEFAULT), e.fx.paths.dnsmasq_conf()]
-    {
+    for file in [
+        e.conf("blog"),
+        e.fx.paths.fpm_conf(&yard_core::PhpVersion::FIRST_DEFAULT.into()),
+        e.fx.paths.dnsmasq_conf(),
+    ] {
         assert!(file.exists(), "{}", file.display());
     }
     assert!(e.fx.paths.nginx_override("blog").exists(), "the user-owned override is created");
@@ -625,10 +627,10 @@ async fn every_installed_version_gets_its_inis_but_no_pool() {
     e.unit(FPM, running).await;
 
     let p = &e.fx.paths;
-    let v71: yard_core::PhpVersion = "7.1".parse().unwrap();
-    assert!(p.php_ini(v71).is_file());
-    assert!(p.fpm_conf(v71).is_file());
-    let mirrored = p.php_conf_d(v71).join("10-brew-ext-opcache.ini");
+    let v71: yard_core::PhpBuild = "7.1".parse().unwrap();
+    assert!(p.php_ini(&v71).is_file());
+    assert!(p.fpm_conf(&v71).is_file());
+    let mirrored = p.php_conf_d(&v71).join("10-brew-ext-opcache.ini");
     let text = std::fs::read_to_string(&mirrored).unwrap();
     assert!(text.ends_with("zend_extension=\"opcache.so\"\n"), "{text}");
     assert!(!e.sup.list().iter().any(|u| u.name == "php-fpm-7.1"), "{:?}", e.sup.list());

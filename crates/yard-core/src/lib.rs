@@ -11,6 +11,7 @@ pub mod install;
 pub mod node;
 pub mod paths;
 pub mod php;
+pub mod php_builds;
 pub mod ports;
 pub mod present;
 pub mod project;

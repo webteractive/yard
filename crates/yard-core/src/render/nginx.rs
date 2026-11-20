@@ -2,8 +2,8 @@
 
 use super::quote::{html, nginx_str};
 use super::{RenderCtx, header};
-use crate::PhpVersion;
 use crate::emailulator::MAIL_HOST_LABEL;
+use crate::{PhpBuild, PhpVersion};
 use std::fmt::Write;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
@@ -171,9 +171,9 @@ fn site_body(ctx: &RenderCtx, site: &SiteInfo, wake: bool, tunnelled: bool) -> S
         ),
         SiteKind::Php { docroot, php, .. } => {
             let socket = php
-                .parse::<PhpVersion>()
-                .map(|v| ctx.paths.fpm_socket(v))
-                .unwrap_or_else(|_| ctx.paths.fpm_socket(PhpVersion::FIRST_DEFAULT));
+                .parse::<PhpBuild>()
+                .map(|b| ctx.paths.fpm_socket(&b))
+                .unwrap_or_else(|_| ctx.paths.fpm_socket(&PhpVersion::FIRST_DEFAULT.into()));
             let (ask, wake_block) = if wake {
                 (WAKE_ASK, format!("\n{}", wake_location(&ctx.paths.wake_socket(), &site.name)))
             } else {

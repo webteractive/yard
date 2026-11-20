@@ -12,7 +12,7 @@ use crate::state::Snapshot;
 use crate::supervisor::Supervisor;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use yard_core::PhpVersion;
+use yard_core::PhpBuild;
 use yard_core::emailulator::{NAME as EMAILULATOR, env_lines as mail_env};
 use yard_core::php::full_version;
 use yard_core::project::{FileKind, ServiceWant};
@@ -306,10 +306,9 @@ pub(super) async fn site_detail(ctx: &Context, p: SiteDetailParams) -> Result<Si
 /// keg that is not a link into the Cellar.
 fn php_full(ctx: &Context, site: &SiteInfo) -> Option<String> {
     let SiteKind::Php { php, .. } = &site.kind else { return None };
-    let version: PhpVersion = php.parse().ok()?;
-    let read_link = |p: &Path| std::fs::read_link(p).ok();
-    let opt = ctx.brew.php_opt(version, &|p: &Path| p.exists(), &read_link).ok()?;
-    full_version(&read_link(&opt)?.to_string_lossy())
+    let version: PhpBuild = php.parse().ok()?;
+    let opt = crate::php_builds::prefix(&ctx.paths, &ctx.brew, &version).ok()?;
+    full_version(&std::fs::read_link(&opt).ok()?.to_string_lossy())
 }
 
 /// Where `php`, `docroot` and `secure` come from: the `.yard` when the site has one, the

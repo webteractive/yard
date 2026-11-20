@@ -461,11 +461,11 @@ mod tests {
     fn the_phar_runs_under_the_projects_php() {
         let paths = Paths::new("/r");
         let opt = Path::new("/b/opt/php@7.1");
-        let ini = paths.php_ini("7.1".parse().unwrap());
+        let ini = paths.php_ini(&"7.1".parse().unwrap());
         let exists = |p: &Path| p == ini;
         let inherited = "/x/Herd/bin:/usr/bin:/r/bin";
         let php =
-            crate::shim::command("php", "7.1".parse().unwrap(), opt, &paths, inherited.as_ref(), &exists)
+            crate::shim::command("php", &"7.1".parse().unwrap(), opt, &paths, inherited.as_ref(), &exists)
                 .unwrap();
         let home = paths.install_root("composer", "2.2.32");
         let (program, pre, env) = recipe_command(

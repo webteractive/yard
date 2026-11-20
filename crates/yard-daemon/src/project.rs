@@ -11,7 +11,7 @@ use yard_core::brew::Brew;
 use yard_core::config::{ServicesConfig, SitesConfig, YardConfig};
 use yard_core::project::{self, IgnoredFiles, Loaded, Projects};
 use yard_core::render::php::ini_loads;
-use yard_core::{Paths, PhpVersion};
+use yard_core::{Paths, PhpBuild};
 use yard_proto::{ErrorCode, SiteInfo, SiteKind, YardError};
 
 /// The largest `.yard` Yard reads.
@@ -76,30 +76,29 @@ pub fn fill_needs(
     // it may well be catching mail, and doctor says it could not be asked.
     let mail_reachable = crate::emailulator::serving_agent(emailulator).is_some()
         || emailulator.is_some_and(|p| p.status_error.is_some());
-    let exists = |p: &Path| p.exists();
-    let read_link = |p: &Path| std::fs::read_link(p).ok();
-    let installed = brew.installed_php(&exists, &read_link);
-    let mut present: BTreeMap<PhpVersion, BTreeSet<String>> = BTreeMap::new();
+    let installed = crate::php_builds::installed(paths, brew);
+    let mut present: BTreeMap<PhpBuild, BTreeSet<String>> = BTreeMap::new();
     for site in sites {
         let Some(file) = projects.get(&site.name).and_then(Loaded::ok) else { continue };
         let SiteKind::Php { php, .. } = &site.kind else { continue };
-        let Ok(v) = php.parse::<PhpVersion>() else { continue };
-        let loaded = present.entry(v).or_insert_with(|| match brew.php_opt(v, &exists, &read_link) {
-            Ok(opt) => {
-                let mut modules = modules::compiled(paths, &opt);
-                for (_, text) in brew_conf_d(&brew.php_conf_d(v)) {
-                    modules.extend(ini_loads(&text).map(|(m, _)| m.to_lowercase()));
+        let Ok(v) = php.parse::<PhpBuild>() else { continue };
+        let loaded =
+            present.entry(v.clone()).or_insert_with(|| match crate::php_builds::prefix(paths, brew, &v) {
+                Ok(opt) => {
+                    let mut modules = modules::compiled(paths, &opt);
+                    for (_, text) in brew_conf_d(&brew.php_conf_d(&v)) {
+                        modules.extend(ini_loads(&text).map(|(m, _)| m.to_lowercase()));
+                    }
+                    modules
                 }
-                modules
-            }
-            Err(_) => BTreeSet::new(),
-        });
+                Err(_) => BTreeSet::new(),
+            });
         let managed = yard.extensions.get(&v);
         let has = |m: &str| {
             managed.is_some_and(|exts| exts.keys().any(|k| k.eq_ignore_ascii_case(m)))
                 || loaded.contains(&m.to_lowercase())
         };
-        site.needs = project::needs(file, v, &installed, &has);
+        site.needs = project::needs(file, &v, &installed, &has);
         site.needs
             .extend(services.into_iter().flat_map(|(s, engines)| project::service_needs(file, s, engines)));
         site.needs.extend(project::emailulator_need(file, mail_reachable, emailulator.is_some()));

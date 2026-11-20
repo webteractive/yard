@@ -1,6 +1,6 @@
 //! Where Homebrew keeps what Yard runs. Yard reads these paths and never writes under them.
 
-use crate::PhpVersion;
+use crate::{PhpBuild, PhpVersion};
 use std::path::{Path, PathBuf};
 use yard_proto::{ErrorCode, YardError};
 
@@ -82,18 +82,26 @@ impl Brew {
         self.prefix.join("etc/nginx/fastcgi_params")
     }
 
-    pub fn php_conf_d(&self, v: PhpVersion) -> PathBuf {
-        self.prefix.join(format!("etc/php/{v}/conf.d"))
+    pub fn php_conf_d(&self, b: &PhpBuild) -> PathBuf {
+        self.prefix.join(format!("etc/php/{b}/conf.d"))
     }
 
-    /// The keg for `v`: `opt/php@<v>`, else the plain `opt/php` keg when its Cellar
+    /// The keg for `b`: `opt/php@<b>`, else the plain `opt/php` keg when its Cellar
     /// version has the same major.minor (that is how the tap ships 8.5).
     pub fn php_opt(
         &self,
-        v: PhpVersion,
+        b: &PhpBuild,
         exists: &dyn Fn(&Path) -> bool,
         read_link: &dyn Fn(&Path) -> Option<PathBuf>,
     ) -> Result<PathBuf, YardError> {
+        let missing = || {
+            YardError::new(ErrorCode::PhpNotInstalled, format!("PHP {b} is not installed"))
+                .with_hint(format!("yard php install {b}"))
+        };
+        if !b.is_plain() {
+            return Err(missing());
+        }
+        let v = b.version;
         let versioned = self.prefix.join(format!("opt/php@{v}"));
         if exists(&versioned) {
             return Ok(versioned);
@@ -108,8 +116,7 @@ impl Brew {
         if exists(&plain) && plain_version.as_deref() == Some(v.to_string().as_str()) {
             return Ok(plain);
         }
-        Err(YardError::new(ErrorCode::PhpNotInstalled, format!("PHP {v} is not installed"))
-            .with_hint(format!("yard php install {v}")))
+        Err(missing())
     }
 
     /// Every supported version whose keg `php_opt` finds, oldest first. Read from brew
@@ -119,7 +126,10 @@ impl Brew {
         exists: &dyn Fn(&Path) -> bool,
         read_link: &dyn Fn(&Path) -> Option<PathBuf>,
     ) -> Vec<PhpVersion> {
-        crate::php::SUPPORTED.into_iter().filter(|v| self.php_opt(*v, exists, read_link).is_ok()).collect()
+        crate::php::SUPPORTED
+            .into_iter()
+            .filter(|v| self.php_opt(&(*v).into(), exists, read_link).is_ok())
+            .collect()
     }
 
     /// A binary in a version's keg: `php`, `pecl`, `phpize`, `php-config`.
@@ -185,7 +195,7 @@ mod tests {
         assert_eq!(b.dnsmasq_bin(), Path::new("/opt/homebrew/opt/dnsmasq/sbin/dnsmasq"));
         assert_eq!(b.nginx_mime_types(), Path::new("/opt/homebrew/etc/nginx/mime.types"));
         assert_eq!(b.nginx_fastcgi_params(), Path::new("/opt/homebrew/etc/nginx/fastcgi_params"));
-        assert_eq!(b.php_conf_d(v("8.4")), Path::new("/opt/homebrew/etc/php/8.4/conf.d"));
+        assert_eq!(b.php_conf_d(&v("8.4").into()), Path::new("/opt/homebrew/etc/php/8.4/conf.d"));
     }
 
     #[test]
@@ -203,7 +213,7 @@ mod tests {
 
     #[test]
     fn missing_php_hint_is_yard_php_install() {
-        let e = brew().php_opt(v("7.3"), &exists_in(&[]), &links(&[])).unwrap_err();
+        let e = brew().php_opt(&v("7.3").into(), &exists_in(&[]), &links(&[])).unwrap_err();
         assert_eq!(e.code, ErrorCode::PhpNotInstalled);
         assert_eq!(e.hint.as_deref(), Some("yard php install 7.3"));
     }
@@ -211,7 +221,7 @@ mod tests {
     #[test]
     fn versioned_keg_wins() {
         let ex = exists_in(&["/opt/homebrew/opt/php@8.4"]);
-        let opt = brew().php_opt(v("8.4"), &ex, &links(&[])).unwrap();
+        let opt = brew().php_opt(&v("8.4").into(), &ex, &links(&[])).unwrap();
         assert_eq!(opt, Path::new("/opt/homebrew/opt/php@8.4"));
         assert_eq!(Brew::php_fpm(&opt), Path::new("/opt/homebrew/opt/php@8.4/sbin/php-fpm"));
     }
@@ -220,14 +230,14 @@ mod tests {
     fn php_8_5_resolves_via_plain_php_keg() {
         let ex = exists_in(&["/opt/homebrew/opt/php"]);
         let ln = links(&[("/opt/homebrew/opt/php", "../Cellar/php/8.5.11")]);
-        assert_eq!(brew().php_opt(v("8.5"), &ex, &ln).unwrap(), Path::new("/opt/homebrew/opt/php"));
+        assert_eq!(brew().php_opt(&v("8.5").into(), &ex, &ln).unwrap(), Path::new("/opt/homebrew/opt/php"));
     }
 
     #[test]
     fn php_8_5_does_not_match_a_different_plain_keg() {
         let ex = exists_in(&["/opt/homebrew/opt/php"]);
         let ln = links(&[("/opt/homebrew/opt/php", "../Cellar/php/8.6.0")]);
-        let e = brew().php_opt(v("8.5"), &ex, &ln).unwrap_err();
+        let e = brew().php_opt(&v("8.5").into(), &ex, &ln).unwrap_err();
         assert_eq!(e.code, ErrorCode::PhpNotInstalled);
         assert_eq!(e.hint.as_deref(), Some("yard php install 8.5"));
     }

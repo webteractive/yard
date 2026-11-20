@@ -14,7 +14,7 @@ pub(super) async fn list(ctx: &Context) -> Result<Vec<SourceInfo>, YardError> {
     // A services.toml that does not parse is the config check's to say: MinIO's keg is then
     // told apart by asking brew.
     let services = load_services(&ctx.paths).ok();
-    sources::list(&ctx.brew, &yard, services.as_ref()).await
+    sources::list(&ctx.paths, &ctx.brew, &yard, services.as_ref()).await
 }
 
 /// `sources.trust` (`grant`) and `sources.untrust`, as jobs. The target is checked

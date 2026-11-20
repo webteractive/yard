@@ -20,7 +20,7 @@ use yard_core::runtimes::recipe::RuntimeRecipe;
 use yard_core::runtimes::select::{fill_candidate, fitting, needs_pin};
 use yard_core::runtimes::version::{RuntimeVersion, VersionSpec};
 use yard_core::runtimes::{RuntimeKind, Runtimes};
-use yard_core::{Paths, PhpVersion};
+use yard_core::{Paths, PhpBuild, PhpVersion};
 use yard_proto::YardError;
 
 /// One value the check wrote.
@@ -41,14 +41,14 @@ pub struct Written {
 /// The reconcile records it before filling; the periodic scan reconciles when it differs.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Installed {
-    php: Vec<PhpVersion>,
+    php: Vec<PhpBuild>,
     node: Vec<NodeVersion>,
     runtimes: BTreeMap<String, Vec<RuntimeVersion>>,
 }
 
 pub fn installed_now(paths: &Paths, runtimes: &Runtimes, brew: &Brew) -> Installed {
     Installed {
-        php: brew.installed_php(&|p: &Path| p.exists(), &|p: &Path| std::fs::read_link(p).ok()),
+        php: crate::php_builds::installed(paths, brew),
         node: crate::node::installed(paths),
         runtimes: runtimes
             .iter()
@@ -79,7 +79,7 @@ pub fn fill(paths: &Paths, runtimes: &Runtimes, brew: &Brew) -> Vec<Written> {
     let (Ok((mut yard, _)), Ok(sites)) = (load_yard(paths), load_sites(paths)) else { return vec![] };
     let mut written = vec![];
     if yard.default_php.is_none()
-        && let Some(v) = php_candidate(brew)
+        && let Some(v) = php_candidate(paths, brew)
         && let Some(w) = write_default(paths, &["default_php"], "php", "default_php", &v.to_string())
     {
         yard.default_php = Some(v);
@@ -112,13 +112,16 @@ pub fn fill(paths: &Paths, runtimes: &Runtimes, brew: &Brew) -> Vec<Written> {
     written
 }
 
-/// PHP's first default (8.4) when it is installed, else the newest installed line.
-fn php_candidate(brew: &Brew) -> Option<PhpVersion> {
-    let installed = brew.installed_php(&|p: &Path| p.exists(), &|p: &Path| std::fs::read_link(p).ok());
-    if installed.contains(&PhpVersion::FIRST_DEFAULT) {
-        return Some(PhpVersion::FIRST_DEFAULT);
+/// PHP's first default (8.4) when it is installed, else the newest installed line: brew's
+/// plain builds only, as a variant or a user build runs only where something names it.
+fn php_candidate(paths: &Paths, brew: &Brew) -> Option<PhpBuild> {
+    let installed: Vec<PhpBuild> =
+        crate::php_builds::installed(paths, brew).into_iter().filter(PhpBuild::is_plain).collect();
+    let first = PhpBuild::from(PhpVersion::FIRST_DEFAULT);
+    if installed.contains(&first) {
+        return Some(first);
     }
-    installed.last().copied()
+    installed.last().cloned()
 }
 
 /// Node's newest installed 22.x, else the newest installed version, exact.
@@ -189,7 +192,7 @@ fn unpinned(
         }
         let Ok(file) = site_file(paths, name) else { continue };
         let Some(php) = site_php(paths, yard, sites, &root) else { continue };
-        out.push(Unpinned { name: name.clone(), file, php: php_full(brew, php) });
+        out.push(Unpinned { name: name.clone(), file, php: php_full(paths, brew, &php) });
     }
     out
 }
@@ -274,7 +277,7 @@ fn pin_old_sites(
 }
 
 /// The PHP a site's root runs, as the shim resolves it.
-fn site_php(paths: &Paths, yard: &YardConfig, sites: &SitesConfig, root: &Path) -> Option<PhpVersion> {
+fn site_php(paths: &Paths, yard: &YardConfig, sites: &SitesConfig, root: &Path) -> Option<PhpBuild> {
     let canonical = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
     let resolved: Result<_, YardError> =
         yard_core::shim::resolve_version(root, yard, sites, paths, &crate::node::read_pin, &canonical);

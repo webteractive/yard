@@ -7,22 +7,22 @@ use crate::jobs::JobCtx;
 use crate::managed::edit_managed;
 use crate::reconcile::{USER_OWNED_INI, fpm_unit};
 use crate::sources::require_trusted;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use toml_edit::value;
 use yard_core::brew::Brew;
 use yard_core::config::yard::ExtSource;
 use yard_core::config::{TomlFile, load_sites, load_yard};
 use yard_core::php::{SUPPORTED, formula};
-use yard_core::{Paths, PhpBuild, PhpVersion};
+use yard_core::{Paths, PhpBuild};
 use yard_core::{generated, ini};
 use yard_proto::methods::{IsolateParams, PhpConfigParams, PhpListParams, PhpParams};
 use yard_proto::{ErrorCode, JobStarted, PhpInfo, SiteInfo, SiteKind, YardError};
 
-fn installed(brew: &Brew) -> Vec<PhpVersion> {
-    brew.installed_php(&|p: &Path| p.exists(), &|p: &Path| std::fs::read_link(p).ok())
+fn installed(ctx: &Context) -> Vec<PhpBuild> {
+    crate::php_builds::installed(&ctx.paths, &ctx.brew)
 }
 
-fn not_installed(v: PhpVersion) -> YardError {
+fn not_installed(v: &PhpBuild) -> YardError {
     YardError::new(ErrorCode::PhpNotInstalled, format!("PHP {v} is not installed"))
         .with_hint(format!("yard php install {v}"))
 }
@@ -32,20 +32,20 @@ fn not_installed(v: PhpVersion) -> YardError {
 pub(super) async fn list(ctx: &Context, p: PhpListParams) -> Result<Vec<PhpInfo>, YardError> {
     let snap = snapshot(ctx).await?;
     let units = ctx.supervisor().list();
-    let mut versions = installed(&ctx.brew);
-    let default = snap.yard.default_php;
-    versions.extend(default);
+    let mut versions = installed(ctx);
+    let default = snap.yard.default_php.clone();
+    versions.extend(default.clone());
     if p.available {
-        versions.extend(SUPPORTED);
+        versions.extend(SUPPORTED.map(PhpBuild::from));
     }
     versions.sort();
     versions.dedup();
-    let installed = installed(&ctx.brew);
+    let installed = installed(ctx);
     Ok(versions
         .into_iter()
         .map(|v| PhpInfo {
             version: v.to_string(),
-            default: Some(v) == default,
+            default: default.as_ref() == Some(&v),
             installed: installed.contains(&v),
             sites: snap
                 .resolution
@@ -54,20 +54,20 @@ pub(super) async fn list(ctx: &Context, p: PhpListParams) -> Result<Vec<PhpInfo>
                 .filter(|s| matches!(&s.kind, SiteKind::Php { php, .. } if *php == v.to_string()))
                 .map(|s| s.name.clone())
                 .collect(),
-            pool: units.iter().find(|u| u.name == fpm_unit(v)).map(|u| u.state.name().to_string()),
+            pool: units.iter().find(|u| u.name == fpm_unit(&v)).map(|u| u.state.name().to_string()),
         })
         .collect())
 }
 
 pub(super) async fn install(ctx: &Context, p: PhpParams) -> Result<JobStarted, YardError> {
-    let v: PhpVersion = p.php.parse()?;
-    let formula = plain_formula(v);
-    let already = installed(&ctx.brew).contains(&v);
+    let v: PhpBuild = p.php.parse()?;
+    let formula = formula(&v).ok_or_else(|| own_build(&v))?;
+    let already = installed(ctx).contains(&v);
     // Nothing is asked of brew for a version that is already there.
     if !already {
         require_trusted(&ctx.brew, &formula).await?;
     }
-    let (brew, kegs) = (ctx.brew.brew_bin(), ctx.brew.clone());
+    let (brew, kegs, paths) = (ctx.brew.brew_bin(), ctx.brew.clone(), ctx.paths.clone());
     let reconciler = ctx.reconciler.clone();
     Ok(ctx.jobs.start("php-install", move |job: JobCtx| async move {
         if already {
@@ -75,7 +75,7 @@ pub(super) async fn install(ctx: &Context, p: PhpParams) -> Result<JobStarted, Y
         } else if let Err(e) = job.run(&brew, &["install", &formula], &Brew::job_env()).await {
             // brew exits 1 when it pours a keg but cannot link it, as `php` (8.5) does while a
             // `php@<v>` keg owns `bin/php`. Yard runs PHP from the keg, never brew's links.
-            if e.code == ErrorCode::JobCancelled || !installed(&kegs).contains(&v) {
+            if e.code == ErrorCode::JobCancelled || !crate::php_builds::installed(&paths, &kegs).contains(&v) {
                 return Err(e);
             }
             job.line(format!(
@@ -86,26 +86,30 @@ pub(super) async fn install(ctx: &Context, p: PhpParams) -> Result<JobStarted, Y
     }))
 }
 
-/// brew's formula for a line's plain build, which every supported line has.
-fn plain_formula(v: PhpVersion) -> String {
-    formula(&PhpBuild::from(v)).unwrap_or_default()
+/// A build of the user's own, which Yard installs nothing for.
+fn own_build(v: &PhpBuild) -> YardError {
+    YardError::new(
+        ErrorCode::InvalidArgument,
+        format!("PHP {v} is a build of your own; Yard installs nothing for it"),
+    )
 }
 
 /// Refused, before any brew runs, while the version is the default or a site's. The job
 /// checks again when it starts: it may wait behind another, and isolating a site or
 /// changing the default does not.
 pub(super) async fn uninstall(ctx: &Context, p: PhpParams) -> Result<JobStarted, YardError> {
-    let v: PhpVersion = p.php.parse()?;
-    let versions = installed(&ctx.brew);
+    let v: PhpBuild = p.php.parse()?;
+    let versions = installed(ctx);
     if !versions.contains(&v) {
-        return Err(not_installed(v).with_hint("yard php list shows the installed versions"));
+        return Err(not_installed(&v).with_hint("yard php list shows the installed versions"));
     }
-    refuse_in_use(&ctx.paths, v, &versions)?;
+    refuse_in_use(&ctx.paths, &v, &versions)?;
+    let formula = formula(&v).ok_or_else(|| own_build(&v))?;
     let (paths, brew) = (ctx.paths.clone(), ctx.brew.clone());
     let reconciler = ctx.reconciler.clone();
     Ok(ctx.jobs.start("php-uninstall", move |job: JobCtx| async move {
-        refuse_in_use(&paths, v, &installed(&brew))?;
-        job.run(&brew.brew_bin(), &["uninstall", &plain_formula(v)], &Brew::job_env()).await?;
+        refuse_in_use(&paths, &v, &crate::php_builds::installed(&paths, &brew))?;
+        job.run(&brew.brew_bin(), &["uninstall", &formula], &Brew::job_env()).await?;
         // Bundled toggles are all that can be left: they go with the version.
         TomlFile::edit(&paths.yard_toml(), |file| Ok(file.remove(&["php", &v.to_string()])))?;
         reconciler.reconcile().await.map(|_| ())
@@ -114,14 +118,18 @@ pub(super) async fn uninstall(ctx: &Context, p: PhpParams) -> Result<JobStarted,
 
 /// `PHP_IN_USE` while `v` is the default, a site runs it (its `.yard` names it, or it is
 /// isolated to it), or an extension Yard installed for it is recorded.
-fn refuse_in_use(paths: &Paths, v: PhpVersion, versions: &[PhpVersion]) -> Result<(), YardError> {
+fn refuse_in_use(paths: &Paths, v: &PhpBuild, versions: &[PhpBuild]) -> Result<(), YardError> {
     let (yard, _) = load_yard(paths)?;
-    if yard.default_php == Some(v) {
-        let hint = match versions.iter().rev().find(|o| **o != v) {
+    if yard.default_php.as_ref() == Some(v) {
+        let hint = match versions.iter().rev().find(|o| *o != v) {
             Some(o) => format!("yard php default {o}"),
             None => {
-                let other =
-                    SUPPORTED.iter().rev().find(|o| **o != v).expect("Yard supports more than one PHP");
+                let other = SUPPORTED
+                    .iter()
+                    .rev()
+                    .map(|o| PhpBuild::from(*o))
+                    .find(|o| o != v)
+                    .expect("Yard supports more than one PHP");
                 format!("yard php install {other}")
             }
         };
@@ -134,14 +142,17 @@ fn refuse_in_use(paths: &Paths, v: PhpVersion, versions: &[PhpVersion]) -> Resul
     let (projects, _) = crate::project::read_projects(&sites, paths);
     let from_files: Vec<(&String, PathBuf)> = projects
         .iter()
-        .filter(|(_, p)| p.ok().is_some_and(|f| f.php == Some(v)))
+        .filter(|(_, p)| p.ok().is_some_and(|f| f.php.as_ref() == Some(v)))
         .map(|(name, p)| (name, p.file.clone()))
         .collect();
     if let Some((_, file)) = from_files.first() {
         let names: Vec<&str> = from_files.iter().map(|(n, _)| n.as_str()).collect();
         let message = format!("PHP {v} runs {}, from its .yard", names.join(", "));
-        let other =
-            yard.default_php.filter(|d| *d != v).or_else(|| versions.iter().rev().copied().find(|o| *o != v));
+        let other = yard
+            .default_php
+            .clone()
+            .filter(|d| d != v)
+            .or_else(|| versions.iter().rev().find(|o| *o != v).cloned());
         let hint = match other {
             Some(o) => format!("edit {}: php = \"{o}\"", file.display()),
             None => format!("edit {}: php", file.display()),
@@ -151,7 +162,7 @@ fn refuse_in_use(paths: &Paths, v: PhpVersion, versions: &[PhpVersion]) -> Resul
     let isolated: Vec<&String> = sites
         .sites
         .iter()
-        .filter(|(name, e)| e.php == Some(v) && !projects.contains_key(*name))
+        .filter(|(name, e)| e.php.as_ref() == Some(v) && !projects.contains_key(*name))
         .map(|(name, _)| name)
         .collect();
     if let Some(first) = isolated.first() {
@@ -163,7 +174,7 @@ fn refuse_in_use(paths: &Paths, v: PhpVersion, versions: &[PhpVersion]) -> Resul
     }
     let added: Vec<&String> = yard
         .extensions
-        .get(&v)
+        .get(v)
         .into_iter()
         .flatten()
         .filter(|(_, e)| e.source != ExtSource::Bundled)
@@ -179,9 +190,9 @@ fn refuse_in_use(paths: &Paths, v: PhpVersion, versions: &[PhpVersion]) -> Resul
 }
 
 pub(super) async fn set_default(ctx: &Context, p: PhpParams) -> Result<(), YardError> {
-    let v: PhpVersion = p.php.parse()?;
-    if !installed(&ctx.brew).contains(&v) {
-        return Err(not_installed(v));
+    let v: PhpBuild = p.php.parse()?;
+    if !installed(ctx).contains(&v) {
+        return Err(not_installed(&v));
     }
     TomlFile::edit(&ctx.paths.yard_toml(), |file| {
         file.set(&["default_php"], value(v.to_string()));
@@ -197,15 +208,15 @@ pub(super) async fn isolate(ctx: &Context, p: IsolateParams) -> Result<SiteInfo,
         None => "remove php".to_string(),
     };
     let target = project_file_target(ctx, &p.site, &change)?;
-    let version = p.php.as_deref().map(str::parse::<PhpVersion>).transpose()?;
+    let version = p.php.as_deref().map(str::parse::<PhpBuild>).transpose()?;
     if let Target::Managed(file) = target {
-        if let Some(v) = version
-            && !installed(&ctx.brew).contains(&v)
+        if let Some(v) = &version
+            && !installed(ctx).contains(v)
         {
             return Err(not_installed(v));
         }
         edit_managed(&file, |toml| {
-            match version {
+            match &version {
                 Some(v) => toml.set(&["php"], value(v.to_string())),
                 None => {
                     toml.remove(&["php"]);
@@ -228,8 +239,8 @@ pub(super) async fn isolate(ctx: &Context, p: IsolateParams) -> Result<SiteInfo,
             )
             .with_hint("yard sites shows which sites run PHP"));
         }
-        match version {
-            Some(v) if !installed(&ctx.brew).contains(&v) => return Err(not_installed(v)),
+        match &version {
+            Some(v) if !installed(ctx).contains(v) => return Err(not_installed(v)),
             Some(v) => file.set(&["sites", &p.site, "php"], value(v.to_string())),
             None => {
                 file.remove(&["sites", &p.site, "php"]);
@@ -242,12 +253,12 @@ pub(super) async fn isolate(ctx: &Context, p: IsolateParams) -> Result<SiteInfo,
 }
 
 /// The version a `php.config.*` call means: the one given, else the default. Installed.
-pub(super) fn config_version(ctx: &Context, php: Option<&str>) -> Result<PhpVersion, YardError> {
+pub(super) fn config_version(ctx: &Context, php: Option<&str>) -> Result<PhpBuild, YardError> {
     let v = match php {
         Some(v) => v.parse()?,
         None => load_yard(&ctx.paths)?.0.php_default()?,
     };
-    if installed(&ctx.brew).contains(&v) { Ok(v) } else { Err(not_installed(v)) }
+    if installed(ctx).contains(&v) { Ok(v) } else { Err(not_installed(&v)) }
 }
 
 fn bad(message: String) -> YardError {
@@ -256,7 +267,7 @@ fn bad(message: String) -> YardError {
 
 pub(super) fn config_get(ctx: &Context, p: PhpConfigParams) -> Result<Option<String>, YardError> {
     let v = config_version(ctx, p.php.as_deref())?;
-    let text = std::fs::read_to_string(ctx.paths.php_overrides(v)).unwrap_or_default();
+    let text = std::fs::read_to_string(ctx.paths.php_overrides(&v)).unwrap_or_default();
     Ok(ini::get(&text, &p.key))
 }
 
@@ -276,7 +287,7 @@ pub(super) async fn config_edit(ctx: &Context, p: PhpConfigParams, set: bool) ->
         (_, value) => value.unwrap_or_default(),
     };
     let v = config_version(ctx, p.php.as_deref())?;
-    let file = ctx.paths.php_overrides(v);
+    let file = ctx.paths.php_overrides(&v);
     let io = |e: std::io::Error| YardError::internal(format!("{}: {e}", file.display()));
     generated::ensure_user_file(&file, USER_OWNED_INI).map_err(io)?;
     let text = std::fs::read_to_string(&file).map_err(io)?;
@@ -289,7 +300,7 @@ pub(super) async fn config_edit(ctx: &Context, p: PhpConfigParams, set: bool) ->
         }
     };
     generated::write_preserving(&file, &edited).map_err(io)?;
-    let unit = fpm_unit(v);
+    let unit = fpm_unit(&v);
     if ctx.supervisor().list().iter().any(|u| u.name == unit && u.pid.is_some()) {
         ctx.supervisor().reload(&unit).await?;
     }

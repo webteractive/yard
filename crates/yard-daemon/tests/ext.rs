@@ -13,7 +13,7 @@ fn yard_toml(d: &Daemon) -> Option<Vec<u8>> {
 }
 
 fn conf_d(d: &Daemon) -> PathBuf {
-    d.fx.paths.php_conf_d("8.4".parse().unwrap())
+    d.fx.paths.php_conf_d(&"8.4".parse().unwrap())
 }
 
 /// A `.so` outside the data root, named `file`.
@@ -50,7 +50,7 @@ async fn ext_add_falls_back_to_pecl() {
     assert_eq!(error, None, "{lines:?}");
     // pecl writes extension= into whatever php_ini names; brew's pear.conf names brew's
     // php.ini, so Yard names a file in its own data root that never exists.
-    let php_dir = d.fx.paths.php_dir("8.4".parse().unwrap());
+    let php_dir = d.fx.paths.php_dir(&"8.4".parse().unwrap());
     let (conf, scratch) = (php_dir.join("pecl.conf"), php_dir.join("pecl-php.ini"));
     let install = format!("fake pecl -c {} install mongodb", conf.display());
     assert!(lines.iter().any(|l| l.contains(&install)), "{lines:?}");
@@ -84,7 +84,7 @@ async fn ext_add_from_so_path_copies_it() {
     let (lines, error) =
         run_job(&mut c, "ext.add", json!({"name": so(&dir, "custom.so"), "php": "8.4"})).await;
     assert_eq!(error, None, "{lines:?}");
-    let copy = d.fx.paths.php_dir("8.4".parse().unwrap()).join("ext/custom.so");
+    let copy = d.fx.paths.php_dir(&"8.4".parse().unwrap()).join("ext/custom.so");
     assert!(copy.is_file());
     let ini = std::fs::read_to_string(conf_d(&d).join("50-custom.ini")).unwrap();
     assert!(ini.contains(&copy.display().to_string()), "{ini}");
@@ -107,7 +107,7 @@ async fn ext_that_does_not_load_is_rolled_back() {
     assert!(output.contains("Unable to load dynamic library"), "{output}");
     assert_eq!(yard_toml(&d), before);
     assert!(!conf_d(&d).join("50-broken.ini").exists());
-    assert!(!d.fx.paths.php_dir("8.4".parse().unwrap()).join("ext/broken.so").exists());
+    assert!(!d.fx.paths.php_dir(&"8.4".parse().unwrap()).join("ext/broken.so").exists());
     d.shutdown().await.unwrap();
 }
 
@@ -235,7 +235,7 @@ async fn remove_deletes_a_copied_so() {
     assert_eq!(error, None);
     let (_, error) = run_job(&mut c, "ext.remove", json!({"name": "custom"})).await;
     assert_eq!(error, None);
-    assert!(!d.fx.paths.php_dir("8.4".parse().unwrap()).join("ext/custom.so").exists());
+    assert!(!d.fx.paths.php_dir(&"8.4".parse().unwrap()).join("ext/custom.so").exists());
     assert!(!toml_text(&d).contains("custom"), "{}", toml_text(&d));
     d.shutdown().await.unwrap();
 }

@@ -9,6 +9,7 @@ use std::path::Path;
 use std::process::Stdio;
 use std::time::Duration;
 use tokio::process::Command;
+use yard_core::Paths;
 use yard_core::brew::Brew;
 use yard_core::config::ServicesConfig;
 use yard_core::config::yard::{ExtSource, YardConfig};
@@ -196,33 +197,30 @@ async fn keg_from_tap(
         .is_some_and(|f| sources::tap_of(&f.full_name) == sources::tap_of(formula))
 }
 
-/// The formulae from Yard's taps that Yard knows are installed: the PHP versions' kegs,
+/// The formulae from Yard's taps that Yard knows are installed: the PHP builds' kegs,
 /// the extensions `yard.toml` records from brew, and MinIO's when it is the tap's.
 pub async fn installed(
+    paths: &Paths,
     brew: &Brew,
     yard: &YardConfig,
     services: Option<&ServicesConfig>,
 ) -> BTreeSet<String> {
-    installed_within(brew, yard, services, BREW_TIMEOUT).await
+    installed_within(paths, brew, yard, services, BREW_TIMEOUT).await
 }
 
 /// `installed`, with `limit` as the time brew gets to say whose MinIO keg it is.
 pub async fn installed_within(
+    paths: &Paths,
     brew: &Brew,
     yard: &YardConfig,
     services: Option<&ServicesConfig>,
     limit: Duration,
 ) -> BTreeSet<String> {
-    let exists = |p: &Path| p.exists();
-    let read_link = |p: &Path| std::fs::read_link(p).ok();
-    let mut found: BTreeSet<String> = brew
-        .installed_php(&exists, &read_link)
-        .iter()
-        .filter_map(|v| yard_core::php::formula(&(*v).into()))
-        .collect();
+    let mut found: BTreeSet<String> =
+        crate::php_builds::installed(paths, brew).iter().filter_map(yard_core::php::formula).collect();
     for (v, exts) in &yard.extensions {
         found.extend(
-            exts.iter().filter(|(_, e)| e.source == ExtSource::Brew).map(|(m, _)| ext_formula(m, *v)),
+            exts.iter().filter(|(_, e)| e.source == ExtSource::Brew).map(|(m, _)| ext_formula(m, v.version)),
         );
     }
     for engine in Engines::builtin().all() {
@@ -238,12 +236,13 @@ pub async fn installed_within(
 
 /// The rows of `sources.list`.
 pub async fn list(
+    paths: &Paths,
     brew: &Brew,
     yard: &YardConfig,
     services: Option<&ServicesConfig>,
 ) -> Result<Vec<SourceInfo>, YardError> {
     let trust = read_trust(brew).await?;
-    let installed = installed(brew, yard, services).await;
+    let installed = installed(paths, brew, yard, services).await;
     let tapped = |tap: &str| {
         let dir = tap.split_once('/').map(|(owner, repo)| format!("{owner}/homebrew-{repo}"));
         dir.is_some_and(|d| brew.prefix.join("Library/Taps").join(d).is_dir())

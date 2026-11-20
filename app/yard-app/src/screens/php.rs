@@ -31,7 +31,7 @@ pub fn columns() -> Vec<Column> {
 
 /// The ini Yard leaves to the user for PHP `version` (as yardd names it, so it parses).
 pub fn overrides_file(env: &AppEnv, version: &str) -> Option<PathBuf> {
-    version.parse().ok().map(|v| env.paths().php_overrides(v))
+    version.parse().ok().map(|v| env.paths().php_overrides(&v))
 }
 
 /// The selected installed version's controls: Make default and Uninstall… (spec §4, PHP: they

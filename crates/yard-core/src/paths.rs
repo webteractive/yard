@@ -1,6 +1,6 @@
 //! Every path under the data root (spec §3.3), plus the fixed system paths.
 
-use crate::PhpVersion;
+use crate::PhpBuild;
 use crate::node::NodeVersion;
 use std::path::{Path, PathBuf};
 use yard_proto::{ErrorCode, YardError};
@@ -226,33 +226,33 @@ impl Paths {
         self.run_dir().join(format!("{instance}.pid"))
     }
 
-    pub fn php_dir(&self, v: PhpVersion) -> PathBuf {
+    pub fn php_dir(&self, v: &PhpBuild) -> PathBuf {
         self.root.join(format!("php/{v}"))
     }
 
-    pub fn php_ini(&self, v: PhpVersion) -> PathBuf {
+    pub fn php_ini(&self, v: &PhpBuild) -> PathBuf {
         self.php_dir(v).join("php.ini")
     }
 
-    pub fn fpm_conf(&self, v: PhpVersion) -> PathBuf {
+    pub fn fpm_conf(&self, v: &PhpBuild) -> PathBuf {
         self.php_dir(v).join("fpm.conf")
     }
 
-    pub fn php_conf_d(&self, v: PhpVersion) -> PathBuf {
+    pub fn php_conf_d(&self, v: &PhpBuild) -> PathBuf {
         self.php_dir(v).join("conf.d")
     }
 
     /// The public roots plus Yard's CA, which `php.ini` names as `openssl.cafile` and
     /// `curl.cainfo`, so PHP can call `https://<site>.<tld>` (generated).
-    pub fn php_ca_bundle(&self, v: PhpVersion) -> PathBuf {
+    pub fn php_ca_bundle(&self, v: &PhpBuild) -> PathBuf {
         self.php_dir(v).join("ca-bundle.pem")
     }
 
-    pub fn php_overrides(&self, v: PhpVersion) -> PathBuf {
+    pub fn php_overrides(&self, v: &PhpBuild) -> PathBuf {
         self.php_conf_d(v).join("99-overrides.ini")
     }
 
-    pub fn fpm_socket(&self, v: PhpVersion) -> PathBuf {
+    pub fn fpm_socket(&self, v: &PhpBuild) -> PathBuf {
         self.run_dir().join(format!("php-{v}.sock"))
     }
 
@@ -354,10 +354,20 @@ impl Paths {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::PhpVersion;
+    use crate::PhpBuild;
 
-    fn v(s: &str) -> PhpVersion {
+    fn v(s: &str) -> PhpBuild {
         s.parse().unwrap()
+    }
+
+    #[test]
+    fn a_builds_paths_carry_its_name_and_plain_ones_are_unchanged() {
+        let p = Paths::new("/r");
+        let b = |s: &str| s.parse::<crate::PhpBuild>().unwrap();
+        assert_eq!(p.php_ini(&b("8.4")), Path::new("/r/php/8.4/php.ini"));
+        assert_eq!(p.fpm_socket(&b("8.4")), Path::new("/r/run/php-8.4.sock"));
+        assert_eq!(p.php_conf_d(&b("8.4-zts")), Path::new("/r/php/8.4-zts/conf.d"));
+        assert_eq!(p.fpm_socket(&b("8.4-asan")), Path::new("/r/run/php-8.4-asan.sock"));
     }
 
     #[test]
@@ -371,17 +381,17 @@ mod tests {
         assert_eq!(p.nginx_site("a"), Path::new("/r/nginx/sites/a.conf"));
         assert_eq!(p.nginx_override("a"), Path::new("/r/nginx/overrides/a.conf"));
         assert_eq!(p.nginx_default_index(), Path::new("/r/nginx/default/index.html"));
-        assert_eq!(p.php_ini(v("8.4")), Path::new("/r/php/8.4/php.ini"));
-        assert_eq!(p.fpm_conf(v("8.4")), Path::new("/r/php/8.4/fpm.conf"));
-        assert_eq!(p.php_conf_d(v("8.4")), Path::new("/r/php/8.4/conf.d"));
-        assert_eq!(p.php_overrides(v("8.4")), Path::new("/r/php/8.4/conf.d/99-overrides.ini"));
-        assert_eq!(p.fpm_socket(v("8.4")), Path::new("/r/run/php-8.4.sock"));
+        assert_eq!(p.php_ini(&v("8.4")), Path::new("/r/php/8.4/php.ini"));
+        assert_eq!(p.fpm_conf(&v("8.4")), Path::new("/r/php/8.4/fpm.conf"));
+        assert_eq!(p.php_conf_d(&v("8.4")), Path::new("/r/php/8.4/conf.d"));
+        assert_eq!(p.php_overrides(&v("8.4")), Path::new("/r/php/8.4/conf.d/99-overrides.ini"));
+        assert_eq!(p.fpm_socket(&v("8.4")), Path::new("/r/run/php-8.4.sock"));
         assert_eq!(p.dnsmasq_conf(), Path::new("/r/dnsmasq/dnsmasq.conf"));
         assert_eq!(p.log("nginx"), Path::new("/r/logs/nginx.log"));
         assert_eq!(p.daemon_socket(), Path::new("/r/yardd.sock"));
         assert_eq!(p.nginx_pid(), Path::new("/r/run/nginx.pid"));
         assert_eq!(p.ca_cert(), Path::new("/r/ca/yard-ca.pem"));
-        assert_eq!(p.php_ca_bundle("8.4".parse().unwrap()), Path::new("/r/php/8.4/ca-bundle.pem"));
+        assert_eq!(p.php_ca_bundle(&"8.4".parse().unwrap()), Path::new("/r/php/8.4/ca-bundle.pem"));
         assert_eq!(p.ca_key(), Path::new("/r/ca/yard-ca.key"));
         assert_eq!(p.cert("blog"), Path::new("/r/certs/blog.pem"));
         assert_eq!(p.cert_key("blog"), Path::new("/r/certs/blog.key"));

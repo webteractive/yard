@@ -7,7 +7,7 @@ use crate::config::{SiteEntry, SitesConfig, YardConfig};
 use crate::node::{NodeSpec, NodeVersion, parse_spec, spec_line};
 use crate::project::ProjectFile;
 use crate::runtimes::resolve::{PinSource, failed_source, resolve_pin, uses_runtime};
-use crate::{Paths, PhpVersion, project};
+use crate::{Paths, PhpBuild, project};
 use std::ffi::{OsStr, OsString};
 use std::fmt;
 use std::path::{Component, Path, PathBuf};
@@ -65,7 +65,7 @@ pub fn resolve_version(
     paths: &Paths,
     read: &dyn Fn(&Path) -> Option<Result<String, YardError>>,
     canonical: &dyn Fn(&Path) -> PathBuf,
-) -> Result<(PhpVersion, Source), YardError> {
+) -> Result<(PhpBuild, Source), YardError> {
     for dir in cwd.ancestors() {
         let file = dir.join(project::FILE);
         if let Some(text) = read(&file) {
@@ -85,14 +85,14 @@ pub fn resolve_version(
         }
     }
     if let Some((name, entry, _)) = innermost.last()
-        && let Some(v) = entry.php
+        && let Some(v) = entry.php.clone()
     {
         return Ok((v, Source::Site((*name).clone())));
     }
     for dir in cwd.ancestors() {
         let file = dir.join(".yard-php");
         if let Some(text) = read(&file) {
-            let v: PhpVersion = text?.trim().parse().map_err(|e: YardError| {
+            let v: PhpBuild = text?.trim().parse().map_err(|e: YardError| {
                 YardError::new(ErrorCode::InvalidArgument, format!("{}: {}", file.display(), e.message))
                     .with_hint(format!("put a version such as 8.4 in {}", file.display()))
             })?;
@@ -265,7 +265,7 @@ pub type ShimCommand = (PathBuf, Vec<OsString>, Vec<(String, String)>);
 /// The command for shim `name`. `opt` is the version's keg; `inherited` is the caller's PATH.
 pub fn command(
     name: &str,
-    v: PhpVersion,
+    v: &PhpBuild,
     opt: &Path,
     paths: &Paths,
     inherited: &OsStr,
@@ -342,7 +342,7 @@ mod tests {
     use crate::config::sites::parse_sites;
     use crate::config::yard::parse_yard;
     use crate::node::NodeSpec;
-    use crate::{Paths, PhpVersion};
+    use crate::{Paths, PhpBuild};
     use std::collections::BTreeMap;
     use yard_proto::{ErrorCode, YardError};
 
@@ -351,7 +351,7 @@ mod tests {
         p.to_path_buf()
     }
 
-    fn v(s: &str) -> PhpVersion {
+    fn v(s: &str) -> PhpBuild {
         s.parse().unwrap()
     }
 
@@ -407,6 +407,16 @@ php = "7.4"
         let e = node_at(&BTreeMap::new(), &yard, &sites, "/elsewhere").unwrap_err();
         assert_eq!(e.code, ErrorCode::NodeMissing);
         assert_eq!(e.hint.as_deref(), Some("yard node install 22"));
+    }
+
+    #[test]
+    fn a_yard_php_file_names_a_build() {
+        let (yard, sites) = configs("");
+        let read = |p: &Path| (p == Path::new("/w/.yard-php")).then(|| Ok("8.4-debug\n".to_string()));
+        let (b, source) =
+            resolve_version(Path::new("/w/x"), &yard, &sites, &Paths::new("/r"), &read, &same).unwrap();
+        assert_eq!(b.to_string(), "8.4-debug");
+        assert_eq!(source, Source::File("/w/.yard-php".into()));
     }
 
     #[test]
@@ -803,16 +813,16 @@ path = "/code/plain"
         let paths = Paths::new("/r");
         let opt = Path::new("/b/opt/php@7.1");
         let exists = |p: &Path| p == Path::new("/b/bin/composer");
-        let e = command("composer", v("7.1"), opt, &paths, "/usr/bin".as_ref(), &exists).unwrap_err();
+        let e = command("composer", &v("7.1"), opt, &paths, "/usr/bin".as_ref(), &exists).unwrap_err();
         assert_eq!(e.code, ErrorCode::InvalidArgument);
 
         let none = |_: &Path| false;
         let (program, pre, env) =
-            command("pecl", v("7.1"), opt, &paths, "/x/Herd/bin:/usr/bin".as_ref(), &none).unwrap();
+            command("pecl", &v("7.1"), opt, &paths, "/x/Herd/bin:/usr/bin".as_ref(), &none).unwrap();
         assert_eq!(program, Path::new("/b/opt/php@7.1/bin/pecl"));
         assert!(pre.is_empty());
         assert_eq!(env_of(&env, "PATH").as_deref(), Some("/b/opt/php@7.1/bin:/r/bin:/usr/bin"));
-        assert!(command("perl", v("7.1"), opt, &paths, "".as_ref(), &none).is_err());
+        assert!(command("perl", &v("7.1"), opt, &paths, "".as_ref(), &none).is_err());
     }
 
     #[test]
@@ -820,11 +830,11 @@ path = "/code/plain"
         let paths = Paths::new("/r");
         let opt = Path::new("/b/opt/php@7.1");
         let none = |_: &Path| false;
-        let (_, _, env) = command("php", v("7.1"), opt, &paths, "".as_ref(), &none).unwrap();
+        let (_, _, env) = command("php", &v("7.1"), opt, &paths, "".as_ref(), &none).unwrap();
         assert_eq!(env_of(&env, "PHPRC"), None);
-        let ini = paths.php_ini(v("7.1"));
+        let ini = paths.php_ini(&v("7.1"));
         let rendered = |p: &Path| p == ini;
-        let (_, _, env) = command("php", v("7.1"), opt, &paths, "".as_ref(), &rendered).unwrap();
+        let (_, _, env) = command("php", &v("7.1"), opt, &paths, "".as_ref(), &rendered).unwrap();
         assert_eq!(env_of(&env, "PHPRC").as_deref(), Some("/r/php/7.1"));
         assert_eq!(env_of(&env, "PHP_INI_SCAN_DIR").as_deref(), Some("/r/php/7.1/conf.d"));
     }

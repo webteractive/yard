@@ -266,7 +266,7 @@ async fn config_set_writes_overrides_and_reloads_the_pool() {
     assert!(pid.is_number(), "the 8.4 pool runs");
 
     c.call("php.config.set", json!({"key": "memory_limit", "value": "1G"})).await.unwrap();
-    let overrides = std::fs::read_to_string(d.fx.paths.php_overrides("8.4".parse().unwrap())).unwrap();
+    let overrides = std::fs::read_to_string(d.fx.paths.php_overrides(&"8.4".parse().unwrap())).unwrap();
     assert!(overrides.contains("memory_limit = 1G"), "{overrides}");
     assert!(overrides.starts_with("; USER-OWNED"), "{overrides}");
     assert_eq!(c.call("php.config.get", json!({"key": "memory_limit"})).await.unwrap(), "1G");

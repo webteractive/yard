@@ -393,15 +393,13 @@ pub fn brew_composer_runs(
     matches!(picked, Ok(Pick::BrewComposer(_)))
 }
 
-/// The full version of the PHP keg `v` (`7.1.33`), or `x.y.0` when it cannot be read.
-pub fn php_full(brew: &yard_core::brew::Brew, v: yard_core::PhpVersion) -> RuntimeVersion {
-    let read_link = |p: &Path| std::fs::read_link(p).ok();
-    let full = brew
-        .php_opt(v, &|p: &Path| p.exists(), &read_link)
+/// The full version of build `v`'s keg (`7.1.33`), or `x.y.0` when it cannot be read.
+pub fn php_full(paths: &Paths, brew: &yard_core::brew::Brew, v: &yard_core::PhpBuild) -> RuntimeVersion {
+    let full = crate::php_builds::prefix(paths, brew, v)
         .ok()
-        .and_then(|opt| read_link(&opt))
+        .and_then(|opt| std::fs::read_link(&opt).ok())
         .and_then(|target| yard_core::php::full_version(&target.to_string_lossy()));
-    yard_core::runtimes::select::php_full_or_zero(full.as_deref(), v)
+    yard_core::runtimes::select::php_full_or_zero(full.as_deref(), v.version)
 }
 
 fn setting(source: &PinSource) -> (SettingSource, Option<String>) {
@@ -513,7 +511,7 @@ pub fn fill_runtimes(
             continue;
         }
         let php_full = match php.parse() {
-            Ok(v) => php_full(brew, v),
+            Ok(v) => php_full(paths, brew, &v),
             Err(_) => continue,
         };
         for rt in runtimes.iter().filter(|r| r.kind() == RuntimeKind::Recipe) {

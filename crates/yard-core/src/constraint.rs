@@ -1,20 +1,22 @@
 //! Composer's `require.php` constraints, judged at PHP's major.minor (spec §4.5): Yard
 //! picks versions, not patch releases, so `>=7.1.3` is met by 7.1.
 
-use crate::PhpVersion;
 use crate::php::SUPPORTED;
+use crate::{PhpBuild, PhpVersion};
 
-/// The version that best meets `wanted`: the highest installed one, else the lowest Yard
-/// supports (`false`: it needs installing). `None` when none does or Yard cannot read it.
-pub fn best_version(wanted: &str, installed: &[PhpVersion]) -> Option<(PhpVersion, bool)> {
+/// The plain build that best meets `wanted`: the highest installed one, else the lowest line
+/// Yard supports (`false`: it needs installing). `None` when none does or Yard cannot read it.
+/// A variant or a user build is never picked: a project gets one only by naming it.
+pub fn best_version(wanted: &str, installed: &[PhpBuild]) -> Option<(PhpBuild, bool)> {
     let fits = |v: &PhpVersion| satisfies(wanted, *v) == Some(true);
     installed
         .iter()
-        .copied()
+        .filter(|b| b.is_plain())
+        .map(|b| b.version)
         .filter(fits)
         .max()
-        .map(|v| (v, true))
-        .or_else(|| SUPPORTED.iter().copied().find(fits).map(|v| (v, false)))
+        .map(|v| (v.into(), true))
+        .or_else(|| SUPPORTED.iter().copied().find(fits).map(|v| (v.into(), false)))
 }
 
 /// Whether `v` meets `constraint`: `*`, `7.1`/`7.1.*`, `^`, `~`, `>=`, `>`, `<=`, `<`,
@@ -115,9 +117,18 @@ fn term_holds(term: &str, v: PhpVersion) -> Option<bool> {
 mod tests {
     use super::*;
 
+    /// `require.php` picks among brew's plain builds only: a variant or a user build is run
+    /// only where something names it.
+    #[test]
+    fn best_version_ignores_builds_nobody_named() {
+        let b = |s: &str| s.parse::<PhpBuild>().unwrap();
+        assert_eq!(best_version("^8.4", &[b("8.4-zts"), b("8.4-asan")]), Some((b("8.4"), false)));
+        assert_eq!(best_version("^8.4", &[b("8.4-zts"), b("8.4")]), Some((b("8.4"), true)));
+    }
+
     #[test]
     fn best_version_prefers_installed() {
-        let v = |s: &str| s.parse::<PhpVersion>().unwrap();
+        let v = |s: &str| s.parse::<PhpBuild>().unwrap();
         assert_eq!(best_version("^7.1", &[v("7.1"), v("7.4")]), Some((v("7.4"), true)));
         assert_eq!(best_version("^7.2", &[]), Some((v("7.2"), false)));
         assert_eq!(best_version("^7.2", &[v("8.4")]), Some((v("7.2"), false)));

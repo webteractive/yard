@@ -50,12 +50,11 @@ pub(super) async fn list_all(ctx: &Context) -> Result<RuntimesList, YardError> {
         .map(|rt| {
             let (installed, default) = match rt.kind() {
                 RuntimeKind::Php => (
-                    ctx.brew
-                        .installed_php(&|p: &Path| p.exists(), &|p: &Path| std::fs::read_link(p).ok())
+                    crate::php_builds::installed(&ctx.paths, &ctx.brew)
                         .iter()
                         .map(ToString::to_string)
                         .collect(),
-                    yard.default_php.map(|v| v.to_string()),
+                    yard.default_php.as_ref().map(ToString::to_string),
                 ),
                 RuntimeKind::Node => (
                     crate::node::installed(&ctx.paths).iter().map(ToString::to_string).collect(),
@@ -153,7 +152,7 @@ fn spec_at(ctx: &Context, recipe: &RuntimeRecipe, dir: &Path) -> Result<Option<V
     let canonical = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
     let (v, _) =
         yard_core::shim::resolve_version(dir, &yard, &sites, &ctx.paths, &crate::node::read_pin, &canonical)?;
-    let php = php_full(&ctx.brew, v);
+    let php = php_full(&ctx.paths, &ctx.brew, &v);
     Ok(spec_for(recipe, pin, &yard, &versions(ctx, &recipe.key), &php).map(|(spec, _)| spec))
 }
 

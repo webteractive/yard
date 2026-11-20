@@ -50,7 +50,7 @@ impl Fixture {
         for file in [brew.nginx_mime_types(), brew.nginx_fastcgi_params()] {
             place(&file, |dst| std::fs::write(dst, ""));
         }
-        std::fs::create_dir_all(brew.php_conf_d(PhpVersion::FIRST_DEFAULT)).unwrap();
+        std::fs::create_dir_all(brew.php_conf_d(&PhpVersion::FIRST_DEFAULT.into())).unwrap();
         // brew's public roots, which PHP's CA bundle starts with.
         place(&brew.ca_certificates(), |dst| std::fs::write(dst, PUBLIC_ROOTS));
         // What `brew trust --json=v1` reports: the two taps Yard's PHP and extension installs
