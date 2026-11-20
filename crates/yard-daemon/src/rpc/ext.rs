@@ -52,10 +52,10 @@ pub(super) async fn add(ctx: &Context, p: ExtAddParams) -> Result<JobStarted, Ya
             .with_hint(format!("yard ext enable {module} --php {v}")));
     }
     let opt = crate::php_builds::prefix(&ctx.paths, &ctx.brew, &v)?;
-    // The job tries brew's formula first unless the extension is a file or a pinned pecl
-    // release, and builds with pecl when brew has none: the gate stands in front of a
-    // formula brew has.
-    if so.is_none() && release.is_none() {
+    // For brew's plain build the job tries brew's formula first unless the extension is a file
+    // or a pinned pecl release, and builds with pecl when brew has none: the gate stands in
+    // front of a formula brew has. Any other build's extension comes from pecl.
+    if so.is_none() && release.is_none() && v.is_plain() {
         require_trusted_if_listed(&ctx.brew, &ext_formula(&module, v.version)).await?;
     }
     let add = Add {

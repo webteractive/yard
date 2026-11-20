@@ -74,7 +74,13 @@ impl Add {
             None => {
                 let brew = self.brew.brew_bin();
                 let formula = crate::sources::ext_formula(module, v.version);
+                // shivammathur's extension formulas are built for the plain NTS build, so a
+                // variant's or a user build's extension comes from pecl (runtimes spec §10.4).
                 let found = match &self.release {
+                    _ if !v.is_plain() => {
+                        job.line(format!("PHP {v} is not brew's plain build, so {module} comes from pecl"));
+                        false
+                    }
                     Some(_) => false,
                     None => job.capture(&brew, &["info", "--formula", &formula], &Brew::job_env()).await?.0,
                 };
@@ -83,7 +89,7 @@ impl Add {
                     entry.insert("source", "brew".into());
                 } else {
                     let package = self.release.as_deref().unwrap_or(module);
-                    if self.release.is_none() {
+                    if self.release.is_none() && v.is_plain() {
                         job.line(format!("brew has no {formula}; trying pecl"));
                     }
                     let pecl = Brew::php_bin(&self.opt, "pecl");

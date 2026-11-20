@@ -387,3 +387,51 @@ async fn a_cancelled_ext_add_leaves_yard_toml_alone() {
     assert_eq!(e.code, ErrorCode::JobNotFound);
     d.shutdown().await.unwrap();
 }
+
+/// Review Focus 5: shivammathur's extension formulas are built for the plain build, so a
+/// variant's extension comes from pecl with its own phpize and php-config; the plain build's
+/// entry, conf.d and pool are left as they were.
+#[tokio::test]
+async fn an_extension_for_a_variant_is_built_with_pecl() {
+    let d = prepared("").await;
+    d.fx.add_php("8.4-zts");
+    d.project("blog");
+    let d = d.start().await;
+    std::fs::write(d.fx.brew.path().join("fake-ext-formulas"), "redis\n").unwrap();
+    let mut c = d.client().await;
+    let (lines, error) = run_job(&mut c, "ext.add", json!({"name": "redis", "php": "8.4"})).await;
+    assert_eq!(error, None, "{lines:?}");
+    let plain_conf_d: Vec<_> =
+        std::fs::read_dir(conf_d(&d)).unwrap().flatten().map(|e| e.file_name()).collect();
+    let pid = |status: &serde_json::Value| {
+        status["units"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|u| u["name"] == "php-fpm-8.4")
+            .map(|u| u["pid"].clone())
+    };
+    let before = pid(&c.call("status", serde_json::Value::Null).await.unwrap());
+    let brew_before = std::fs::read_to_string(d.fx.brew.path().join("fake-brew.log")).unwrap_or_default();
+
+    let (lines, error) = run_job(&mut c, "ext.add", json!({"name": "redis", "php": "8.4-zts"})).await;
+    assert_eq!(error, None, "{lines:?}");
+    let zts: yard_core::PhpBuild = "8.4-zts".parse().unwrap();
+    let conf = d.fx.paths.php_dir(&zts).join("pecl.conf");
+    assert!(
+        lines.iter().any(|l| l.contains(&format!("fake pecl -c {} install redis", conf.display()))),
+        "{lines:?}"
+    );
+    let brew_after = std::fs::read_to_string(d.fx.brew.path().join("fake-brew.log")).unwrap_or_default();
+    assert_eq!(brew_after, brew_before, "no brew for a variant's extension");
+    let toml = String::from_utf8(yard_toml(&d).unwrap()).unwrap();
+    assert!(toml.contains("[php.\"8.4-zts\".extensions]"), "{toml}");
+    assert!(toml.contains("redis = { source = \"brew\" }"), "{toml}");
+    let zts_entry = toml.split("[php.\"8.4-zts\".extensions]").nth(1).unwrap();
+    assert!(zts_entry.contains("source = \"pecl\""), "{toml}");
+    assert!(d.fx.paths.php_conf_d(&zts).join("50-redis.ini").is_file());
+    let after: Vec<_> = std::fs::read_dir(conf_d(&d)).unwrap().flatten().map(|e| e.file_name()).collect();
+    assert_eq!(after, plain_conf_d);
+    assert_eq!(pid(&c.call("status", serde_json::Value::Null).await.unwrap()), before);
+    d.shutdown().await.unwrap();
+}
