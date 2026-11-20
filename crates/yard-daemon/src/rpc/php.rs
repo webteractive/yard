@@ -12,7 +12,7 @@ use toml_edit::value;
 use yard_core::brew::Brew;
 use yard_core::config::yard::ExtSource;
 use yard_core::config::{TomlFile, load_sites, load_yard};
-use yard_core::php::{SUPPORTED, formula};
+use yard_core::php::{BuildKind, SUPPORTED, formula};
 use yard_core::{Paths, PhpBuild};
 use yard_core::{generated, ini};
 use yard_proto::methods::{IsolateParams, PhpConfigParams, PhpListParams, PhpParams};
@@ -61,6 +61,9 @@ pub(super) async fn list(ctx: &Context, p: PhpListParams) -> Result<Vec<PhpInfo>
 
 pub(super) async fn install(ctx: &Context, p: PhpParams) -> Result<JobStarted, YardError> {
     let v: PhpBuild = p.php.parse()?;
+    if v.kind() == BuildKind::Path {
+        return install_path_build(ctx, v);
+    }
     let formula = formula(&v).ok_or_else(|| own_build(&v))?;
     let already = installed(ctx).contains(&v);
     // Nothing is asked of brew for a version that is already there.
@@ -88,10 +91,38 @@ pub(super) async fn install(ctx: &Context, p: PhpParams) -> Result<JobStarted, Y
 
 /// A build of the user's own, which Yard installs nothing for.
 fn own_build(v: &PhpBuild) -> YardError {
-    YardError::new(
-        ErrorCode::InvalidArgument,
-        format!("PHP {v} is a build of your own; Yard installs nothing for it"),
-    )
+    YardError::new(ErrorCode::InvalidArgument, format!("Yard installed nothing for {v}"))
+}
+
+/// `yard php install <path build>` checks the build and installs nothing (runtimes spec §10.3):
+/// the job reconciles, which checks its prefix, and says whether it passed.
+fn install_path_build(ctx: &Context, v: PhpBuild) -> Result<JobStarted, YardError> {
+    let file = ctx.paths.php_build_files_dir().join(format!("{v}.toml"));
+    if !file.is_file() {
+        return Err(not_installed(&v).with_hint(format!("write {}", file.display())));
+    }
+    let (paths, reconciler) = (ctx.paths.clone(), ctx.reconciler.clone());
+    Ok(ctx.jobs.start("php-install", move |job: JobCtx| async move {
+        reconciler.reconcile().await?;
+        match yard_core::php_builds::recorded(&paths, &v) {
+            Some(c) => {
+                let full = c.full.unwrap_or_default();
+                job.line(format!("PHP {v} is ready: PHP {full} from {}", c.prefix.display()));
+                Ok(())
+            }
+            None => {
+                let why = yard_core::php_builds::read_state(&paths)
+                    .remove(&v.to_string())
+                    .and_then(|c| c.error)
+                    .unwrap_or_else(|| "its build file does not load".to_string());
+                Err(YardError::new(
+                    ErrorCode::PhpNotInstalled,
+                    format!("PHP {v} did not pass Yard's check: {why}"),
+                )
+                .with_hint(format!("edit {}, then yard doctor", file.display())))
+            }
+        }
+    }))
 }
 
 /// Refused, before any brew runs, while the version is the default or a site's. The job
@@ -104,7 +135,9 @@ pub(super) async fn uninstall(ctx: &Context, p: PhpParams) -> Result<JobStarted,
         return Err(not_installed(&v).with_hint("yard php list shows the installed versions"));
     }
     refuse_in_use(&ctx.paths, &v, &versions)?;
-    let formula = formula(&v).ok_or_else(|| own_build(&v))?;
+    let file = ctx.paths.php_build_files_dir().join(format!("{v}.toml"));
+    let formula = formula(&v)
+        .ok_or_else(|| own_build(&v).with_hint(format!("remove {} to stop using it", file.display())))?;
     let (paths, brew) = (ctx.paths.clone(), ctx.brew.clone());
     let reconciler = ctx.reconciler.clone();
     Ok(ctx.jobs.start("php-uninstall", move |job: JobCtx| async move {

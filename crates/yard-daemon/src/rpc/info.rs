@@ -307,6 +307,9 @@ pub(super) async fn site_detail(ctx: &Context, p: SiteDetailParams) -> Result<Si
 fn php_full(ctx: &Context, site: &SiteInfo) -> Option<String> {
     let SiteKind::Php { php, .. } = &site.kind else { return None };
     let version: PhpBuild = php.parse().ok()?;
+    if let Some(checked) = yard_core::php_builds::recorded(&ctx.paths, &version) {
+        return checked.full;
+    }
     let opt = crate::php_builds::prefix(&ctx.paths, &ctx.brew, &version).ok()?;
     full_version(&std::fs::read_link(&opt).ok()?.to_string_lossy())
 }

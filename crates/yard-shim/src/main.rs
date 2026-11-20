@@ -203,6 +203,10 @@ impl Php {
 
     /// The keg's full version (`7.1.33`), or `x.y.0` when its link cannot be read.
     fn full(&self) -> RuntimeVersion {
+        // A path build has no Cellar link: what php-config told yardd's check is its version.
+        if let Some(checked) = yard_core::php_builds::recorded(&self.paths, &self.v) {
+            return php_full_or_zero(checked.full.as_deref(), self.v.version);
+        }
         let target = std::fs::read_link(&self.opt).ok().map(|t| t.to_string_lossy().into_owned());
         php_full_or_zero(target.as_deref().and_then(full_version).as_deref(), self.v.version)
     }

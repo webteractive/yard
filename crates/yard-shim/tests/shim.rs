@@ -120,6 +120,60 @@ fn a_default_variant_that_is_not_installed_names_its_install() {
     assert!(!String::from_utf8_lossy(&out.stdout).contains("PLAIN"));
 }
 
+/// A path build runs from the prefix its record names, read without yardd; a record older than
+/// the build's `bin/php` is not trusted.
+#[test]
+fn the_php_shim_runs_a_path_builds_binary() {
+    let s = setup();
+    let prefix = s.tmp.path().join("builds/8.4-asan");
+    script(&prefix.join("bin/php"), "echo ASAN");
+    for bin in ["sbin/php-fpm", "bin/php-config", "bin/phpize"] {
+        script(&prefix.join(bin), "true");
+    }
+    let files = s.root.join("runtimes/php");
+    std::fs::create_dir_all(&files).unwrap();
+    std::fs::write(
+        files.join("8.4-asan.toml"),
+        format!(
+            "schema = 1\nname = \"8.4-asan\"\n[source]\nkind = \"path\"\nprefix = {:?}\n",
+            prefix.display().to_string()
+        ),
+    )
+    .unwrap();
+    let record = |mtime: i64| {
+        let checked = yard_core::php_builds::Checked {
+            prefix: prefix.clone(),
+            mtime,
+            full: Some("8.4.3".into()),
+            ini_dir: None,
+            error: None,
+        };
+        let paths = yard_core::Paths::new(&s.root);
+        yard_core::php_builds::write_state(&paths, &[("8.4-asan".to_string(), checked)].into()).unwrap();
+    };
+    let mtime = yard_core::php_builds::mtime(&prefix.join("bin/php")).unwrap();
+    record(mtime);
+    std::fs::write(
+        s.root.join("sites.toml"),
+        format!("[sites.old]\npath = {:?}\nphp = \"8.4-asan\"\n", s.project.display().to_string()),
+    )
+    .unwrap();
+    let out = run(&s, &[], false);
+    assert!(
+        String::from_utf8_lossy(&out.stdout).contains("ASAN"),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    record(mtime - 1);
+    let out = run(&s, &[], false);
+    assert_eq!(out.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("PHP 8.4-asan is not installed") && stderr.contains("hint: yard doctor"),
+        "{stderr}"
+    );
+}
+
 #[test]
 fn a_missing_version_fails_with_a_hint() {
     let s = setup();

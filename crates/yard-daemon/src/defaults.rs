@@ -42,13 +42,17 @@ pub struct Written {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Installed {
     php: Vec<PhpBuild>,
+    /// Each PHP build file and its `bin/php`'s mtime, so a file added or a prefix rebuilt is
+    /// seen before yardd has checked it.
+    php_files: BTreeMap<String, Option<i64>>,
     node: Vec<NodeVersion>,
     runtimes: BTreeMap<String, Vec<RuntimeVersion>>,
 }
 
-pub fn installed_now(paths: &Paths, runtimes: &Runtimes, brew: &Brew) -> Installed {
+pub fn installed_now(paths: &Paths, runtimes: &Runtimes, brew: &Brew, home: &Path) -> Installed {
     Installed {
         php: crate::php_builds::installed(paths, brew),
+        php_files: yard_core::php_builds::fingerprint(paths, home),
         node: crate::node::installed(paths),
         runtimes: runtimes
             .iter()

@@ -68,7 +68,8 @@ pub fn overrides_for(paths: &Paths, file: &Path) -> Option<PathBuf> {
         // Mirrored brew inis and extension inis come from yard.toml's extensions.
         let v: PhpBuild = dir.parent()?.file_name()?.to_str()?.parse().ok()?;
         let name = file.file_name()?.to_str()?;
-        let generated = name.starts_with("10-brew-") || name.starts_with("50-");
+        let generated =
+            name.starts_with("10-brew-") || name.starts_with("10-build-") || name.starts_with("50-");
         return (dir == paths.php_conf_d(&v) && generated).then(|| paths.yard_toml());
     }
     if dir == paths.nginx_setup_dir() {
@@ -757,9 +758,14 @@ mod tests {
             ),
             (
                 p.php_conf_d(&v("8.4")).join("10-brew-ext-opcache.ini"),
-                php::brew_inis(&c, &[("ext-opcache.ini".into(), "x\n".into())], &Default::default())
-                    .remove("10-brew-ext-opcache.ini")
-                    .unwrap(),
+                php::brew_inis(
+                    &c,
+                    &[("ext-opcache.ini".into(), "x\n".into())],
+                    &Default::default(),
+                    "10-brew-",
+                )
+                .remove("10-brew-ext-opcache.ini")
+                .unwrap(),
             ),
         ] {
             let named = overrides_for(&p, &file).unwrap_or_else(|| panic!("{}", file.display()));

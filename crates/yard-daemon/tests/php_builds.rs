@@ -75,3 +75,175 @@ async fn a_default_variant_that_is_not_installed_is_a_need() {
     assert!(page.contains("yard php install 8.4-zts"), "{page}");
     d.shutdown().await.unwrap();
 }
+
+// ---- path builds: a prefix the user compiled (runtimes spec §10.3) ----
+
+/// A prefix whose `sbin/php-fpm` and `bin/phpize` are the fake, `bin/php` a script, and
+/// `bin/php-config` a script saying `full` for `--version` and `ini_dir` for `--ini-dir`.
+fn user_build(d: &Daemon, full: &str) -> (std::path::PathBuf, std::path::PathBuf) {
+    let prefix = d.fx.root.path().join("builds/8.4-asan");
+    let ini_dir = d.fx.root.path().join("builds/8.4-asan-conf.d");
+    std::fs::create_dir_all(prefix.join("sbin")).unwrap();
+    std::fs::create_dir_all(prefix.join("bin")).unwrap();
+    std::fs::create_dir_all(&ini_dir).unwrap();
+    for bin in ["sbin/php-fpm", "bin/phpize"] {
+        let _ = std::fs::remove_file(prefix.join(bin));
+        std::os::unix::fs::symlink(&d.fx.fake, prefix.join(bin)).unwrap();
+    }
+    write_script(&prefix.join("bin/php"), "echo php");
+    php_config(&prefix, full, &ini_dir);
+    (prefix, ini_dir)
+}
+
+fn write_script(path: &std::path::Path, body: &str) {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::write(path, format!("#!/bin/sh\n{body}\n")).unwrap();
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+fn php_config(prefix: &std::path::Path, full: &str, ini_dir: &std::path::Path) {
+    let body =
+        format!("case \"$1\" in --version) echo {full};; --ini-dir) echo {};; esac", ini_dir.display());
+    write_script(&prefix.join("bin/php-config"), &body);
+}
+
+fn build_file(d: &Daemon, prefix: &std::path::Path) {
+    let dir = d.fx.paths.php_build_files_dir();
+    std::fs::create_dir_all(&dir).unwrap();
+    let text = format!(
+        "schema = 1\nname = \"8.4-asan\"\ndescription = \"8.4 with ASan\"\n[source]\nkind = \"path\"\nprefix = \"{}\"\n",
+        prefix.display()
+    );
+    std::fs::write(dir.join("8.4-asan.toml"), text).unwrap();
+}
+
+async fn installed_builds(c: &mut Client) -> Vec<String> {
+    let list = c.call("php.list", Value::Null).await.unwrap();
+    list.as_array()
+        .unwrap()
+        .iter()
+        .filter(|r| r["installed"] == true)
+        .map(|r| r["version"].as_str().unwrap().to_string())
+        .collect()
+}
+
+async fn wait_for(c: &mut Client, want: impl Fn(&[String]) -> bool) -> Vec<String> {
+    for _ in 0..100 {
+        let now = installed_builds(c).await;
+        if want(&now) {
+            return now;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    installed_builds(c).await
+}
+
+#[tokio::test]
+async fn a_path_build_serves_and_is_recorded() {
+    let d = prepared("").await;
+    let (prefix, ini_dir) = user_build(&d, "8.4.3");
+    std::fs::write(ini_dir.join("ext-x.ini"), "extension=x.so\n").unwrap();
+    build_file(&d, &prefix);
+    d.project("asan");
+    let d = d.start().await;
+    let mut c = d.client().await;
+    let got = wait_for(&mut c, |b| b.iter().any(|n| n == "8.4-asan")).await;
+    assert!(got.iter().any(|n| n == "8.4-asan"), "{got:?}");
+    c.call("sites.isolate", json!({"site": "asan", "php": "8.4-asan"})).await.unwrap();
+    assert!(unit_running(&mut c, "php-fpm-8.4-asan").await);
+    let state: Value =
+        serde_json::from_str(&std::fs::read_to_string(d.fx.paths.php_builds_state()).unwrap()).unwrap();
+    assert_eq!(state["8.4-asan"]["full"], "8.4.3", "{state}");
+    assert_eq!(state["8.4-asan"]["error"], Value::Null, "{state}");
+    let asan: yard_core::PhpBuild = "8.4-asan".parse().unwrap();
+    let mirrored = d.fx.paths.php_conf_d(&asan).join("10-build-ext-x.ini");
+    assert!(std::fs::read_to_string(&mirrored).unwrap().contains("extension=x.so"), "{}", mirrored.display());
+    d.shutdown().await.unwrap();
+}
+
+/// Review Focus 3: a prefix rebuilt as another line stops counting: no pool, a manual need.
+#[tokio::test]
+async fn a_rebuilt_path_build_of_another_line_stops_counting() {
+    let d = prepared("").await;
+    let (prefix, ini_dir) = user_build(&d, "8.4.3");
+    build_file(&d, &prefix);
+    d.project("asan");
+    let d = d.start().await;
+    let mut c = d.client().await;
+    wait_for(&mut c, |b| b.iter().any(|n| n == "8.4-asan")).await;
+    c.call("sites.isolate", json!({"site": "asan", "php": "8.4-asan"})).await.unwrap();
+    assert!(unit_running(&mut c, "php-fpm-8.4-asan").await);
+    php_config(&prefix, "8.3.14", &ini_dir);
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    write_script(&prefix.join("bin/php"), "echo rebuilt");
+    let got = wait_for(&mut c, |b| !b.iter().any(|n| n == "8.4-asan")).await;
+    assert!(!got.iter().any(|n| n == "8.4-asan"), "{got:?}");
+    // The scan sees the new mtime and reconciles, which checks the prefix again.
+    let state_file = d.fx.paths.php_builds_state();
+    let recorded = || std::fs::read_to_string(&state_file).unwrap_or_default().contains("8.3.14");
+    assert!(support::wait_until(recorded, std::time::Duration::from_secs(5)).await, "never rechecked");
+    let state: Value = serde_json::from_str(&std::fs::read_to_string(&state_file).unwrap()).unwrap();
+    let error = state["8.4-asan"]["error"].as_str().unwrap_or_default().to_string();
+    assert!(error.contains("8.3.14") && error.contains("8.4"), "{state}");
+    let mut s = site(&mut c, "asan").await;
+    for _ in 0..100 {
+        if s["needs"][0]["kind"] == "manual" {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        s = site(&mut c, "asan").await;
+    }
+    assert_eq!(s["needs"][0]["kind"], "manual", "{s}");
+    assert!(
+        support::wait_until(
+            || !std::process::Command::new("pgrep")
+                .arg("-f")
+                .arg("8.4-asan/fpm.conf")
+                .status()
+                .unwrap()
+                .success(),
+            std::time::Duration::from_secs(5)
+        )
+        .await
+    );
+    assert!(!unit_running(&mut c, "php-fpm-8.4-asan").await);
+    d.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn installing_a_path_build_checks_and_installs_nothing() {
+    let d = prepared("").await;
+    let (prefix, _) = user_build(&d, "8.4.3");
+    let d = d.start().await;
+    let mut c = d.client().await;
+    let err = c.call("php.install", json!({"php": "8.4-asan"})).await.unwrap_err();
+    assert_eq!(err.code, yard_proto::ErrorCode::PhpNotInstalled, "{err:?}");
+    assert!(err.hint.as_deref().unwrap_or_default().ends_with("runtimes/php/8.4-asan.toml"), "{err:?}");
+    build_file(&d, &prefix);
+    let (lines, error) = run_job(&mut c, "php.install", json!({"php": "8.4-asan"})).await;
+    assert_eq!(error, None, "{lines:?}");
+    assert!(lines.iter().any(|l| l.contains("PHP 8.4-asan is ready")), "{lines:?}");
+    assert!(!brew_log(&d).contains("install"), "{}", brew_log(&d));
+    assert!(installed_builds(&mut c).await.iter().any(|n| n == "8.4-asan"));
+    d.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn uninstalling_a_path_build_is_refused() {
+    let d = prepared("").await;
+    let (prefix, _) = user_build(&d, "8.4.3");
+    build_file(&d, &prefix);
+    d.project("asan");
+    let d = d.start().await;
+    let mut c = d.client().await;
+    wait_for(&mut c, |b| b.iter().any(|n| n == "8.4-asan")).await;
+    c.call("sites.isolate", json!({"site": "asan", "php": "8.4-asan"})).await.unwrap();
+    let err = c.call("php.uninstall", json!({"php": "8.4-asan"})).await.unwrap_err();
+    assert_eq!(err.code, yard_proto::ErrorCode::PhpInUse, "{err:?}");
+    c.call("sites.isolate", json!({"site": "asan"})).await.unwrap();
+    let err = c.call("php.uninstall", json!({"php": "8.4-asan"})).await.unwrap_err();
+    assert_eq!(err.code, yard_proto::ErrorCode::InvalidArgument, "{err:?}");
+    assert!(err.message.contains("Yard installed nothing for 8.4-asan"), "{err:?}");
+    assert!(err.hint.as_deref().unwrap_or_default().contains("8.4-asan.toml"), "{err:?}");
+    d.shutdown().await.unwrap();
+}

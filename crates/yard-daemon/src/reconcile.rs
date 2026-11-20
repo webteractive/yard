@@ -312,7 +312,8 @@ impl Reconciler {
     pub async fn installs_changed(&self) -> bool {
         let state = self.state.lock().await;
         let Some(seen) = &state.installs_seen else { return false };
-        crate::defaults::installed_now(&state.paths, &crate::runtimes::registry(), &state.brew) != *seen
+        crate::defaults::installed_now(&state.paths, &crate::runtimes::registry(), &state.brew, &self.home)
+            != *seen
     }
 
     pub async fn php_ca_stale(&self) -> bool {
@@ -418,12 +419,15 @@ impl Reconciler {
         report.warnings.extend(crate::engines::errors(&engines).into_iter().map(|e| e.message));
         let engines = Arc::new(engines);
 
-        // 0b. Write any default that is missing, and the pins old-PHP sites need, before the
-        // config is read (explicit-defaults spec §2.2).
+        // 0b. Check the PHP builds' prefixes (runtimes spec §10.3), so a path build counts as
+        // installed for all that follows. Then write any default that is missing, and the pins
+        // old-PHP sites need, before the config is read (explicit-defaults spec §2.2).
         // What is installed is recorded first, so a version added while this runs is seen by
         // the next scan.
+        crate::php_builds::check(&state.paths, &self.home);
         let runtimes = crate::runtimes::registry();
-        state.installs_seen = Some(crate::defaults::installed_now(&state.paths, &runtimes, &state.brew));
+        state.installs_seen =
+            Some(crate::defaults::installed_now(&state.paths, &runtimes, &state.brew, &self.home));
         let written = crate::defaults::fill(&state.paths, &runtimes, &state.brew);
         state.defaults_written.extend(written);
 
@@ -610,8 +614,11 @@ impl Reconciler {
             rendered.insert(paths.fpm_conf(v), fpm_conf(&ctx, v));
             let exts = yard.extensions.get(v).unwrap_or(&no_exts);
             let conf_d = paths.php_conf_d(v);
-            let brew_files = brew_conf_d(&state.brew.php_conf_d(v));
-            for (name, text) in brew_inis(&ctx, &brew_files, exts) {
+            let (brew_files, mirror) = match crate::php_builds::ini_source(&paths, &state.brew, v) {
+                Some((dir, mirror)) => (brew_conf_d(&dir), mirror),
+                None => (vec![], "10-build-"),
+            };
+            for (name, text) in brew_inis(&ctx, &brew_files, exts, mirror) {
                 rendered.insert(conf_d.join(name), text);
             }
             for (name, entry) in exts {

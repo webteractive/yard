@@ -12,7 +12,7 @@ use yard_core::config::{ServicesConfig, SitesConfig, YardConfig};
 use yard_core::project::{self, IgnoredFiles, Loaded, Projects};
 use yard_core::render::php::ini_loads;
 use yard_core::{Paths, PhpBuild};
-use yard_proto::{ErrorCode, Need, SiteInfo, SiteKind, YardError};
+use yard_proto::{ErrorCode, SiteInfo, SiteKind, YardError};
 
 /// The largest `.yard` Yard reads.
 pub const PROJECT_FILE_MAX: u64 = 64 * 1024;
@@ -87,7 +87,7 @@ pub fn fill_needs(
             // install, rather than a pool that cannot start (runtimes spec §10.2). A .yard that
             // does not parse is its own error.
             if !projects.contains_key(&site.name) && !installed.contains(&v) {
-                site.needs = vec![Need::Php { php: v.to_string() }];
+                site.needs = vec![yard_core::php_builds::need(&v)];
             }
             continue;
         };
@@ -95,8 +95,10 @@ pub fn fill_needs(
             present.entry(v.clone()).or_insert_with(|| match crate::php_builds::prefix(paths, brew, &v) {
                 Ok(opt) => {
                     let mut modules = modules::compiled(paths, &opt);
-                    for (_, text) in brew_conf_d(&brew.php_conf_d(&v)) {
-                        modules.extend(ini_loads(&text).map(|(m, _)| m.to_lowercase()));
+                    if let Some((dir, _)) = crate::php_builds::ini_source(paths, brew, &v) {
+                        for (_, text) in brew_conf_d(&dir) {
+                            modules.extend(ini_loads(&text).map(|(m, _)| m.to_lowercase()));
+                        }
                     }
                     modules
                 }

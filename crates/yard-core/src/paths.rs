@@ -217,6 +217,16 @@ impl Paths {
         self.root.join("runtimes")
     }
 
+    /// The user's PHP build files, `runtimes/php/<build>.toml` (runtimes spec §10.3).
+    pub fn php_build_files_dir(&self) -> PathBuf {
+        self.runtimes_dir().join("php")
+    }
+
+    /// What yardd found checking each path build's prefix, for the shims to read.
+    pub fn php_builds_state(&self) -> PathBuf {
+        self.root.join("state/php-builds.json")
+    }
+
     /// `cache/<key>/`: a runtime's `{cache}`.
     pub fn runtime_cache(&self, key: &str) -> PathBuf {
         self.root.join("cache").join(key)
@@ -358,6 +368,13 @@ mod tests {
 
     fn v(s: &str) -> PhpBuild {
         s.parse().unwrap()
+    }
+
+    #[test]
+    fn php_build_files_and_their_record() {
+        let p = Paths::new("/r");
+        assert_eq!(p.php_build_files_dir(), Path::new("/r/runtimes/php"));
+        assert_eq!(p.php_builds_state(), Path::new("/r/state/php-builds.json"));
     }
 
     #[test]

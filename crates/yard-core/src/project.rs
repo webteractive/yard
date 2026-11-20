@@ -292,7 +292,7 @@ pub fn needs(
     has_ext: &dyn Fn(&str) -> bool,
 ) -> Vec<Need> {
     let php = v.to_string();
-    let missing_php = (!installed.contains(v)).then(|| Need::Php { php: php.clone() });
+    let missing_php = (!installed.contains(v)).then(|| crate::php_builds::need(v));
     let missing_exts = file
         .extensions
         .iter()
@@ -762,6 +762,23 @@ mod tests {
 
     fn v(s: &str) -> crate::PhpBuild {
         s.parse().unwrap()
+    }
+
+    /// A build of the user's own that is not there is theirs to write, not Yard's to install.
+    #[test]
+    fn a_missing_path_build_is_a_manual_need() {
+        let file = parse_ok("php = \"8.4-asan\"\n");
+        assert_eq!(
+            needs(&file, &v("8.4-asan"), &[v("8.4")], &|_| true),
+            [Need::Manual {
+                what: "PHP 8.4-asan".into(),
+                command: "write ~/.yard/runtimes/php/8.4-asan.toml".into()
+            }]
+        );
+        assert_eq!(
+            needs(&file, &v("8.4-zts"), &[v("8.4")], &|_| true),
+            [Need::Php { php: "8.4-zts".into() }]
+        );
     }
 
     fn service_err(text: &str) -> YardError {

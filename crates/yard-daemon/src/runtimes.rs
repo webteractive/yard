@@ -393,8 +393,12 @@ pub fn brew_composer_runs(
     matches!(picked, Ok(Pick::BrewComposer(_)))
 }
 
-/// The full version of build `v`'s keg (`7.1.33`), or `x.y.0` when it cannot be read.
+/// The full version of build `v` (`7.1.33`): its keg's Cellar name, or for a path build what
+/// its `php-config` said when yardd checked it; `x.y.0` when it cannot be read.
 pub fn php_full(paths: &Paths, brew: &yard_core::brew::Brew, v: &yard_core::PhpBuild) -> RuntimeVersion {
+    if let Some(checked) = yard_core::php_builds::recorded(paths, v) {
+        return yard_core::runtimes::select::php_full_or_zero(checked.full.as_deref(), v.version);
+    }
     let full = crate::php_builds::prefix(paths, brew, v)
         .ok()
         .and_then(|opt| std::fs::read_link(&opt).ok())
@@ -629,4 +633,33 @@ pub fn unknown(key: &str) -> YardError {
 pub fn fill_sites(sites: &mut [SiteInfo], paths: &Paths, runtimes: &Runtimes, brew: &yard_core::brew::Brew) {
     crate::node::fill_node(sites, paths);
     fill_runtimes(sites, paths, runtimes, brew);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A path build has no Cellar link: its full version is what `php-config` told the check.
+    #[test]
+    fn a_path_builds_full_version_is_its_recorded_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::new(dir.path().join("root"));
+        let prefix = dir.path().join("build");
+        for bin in yard_core::php_builds::PROGRAMS {
+            std::fs::create_dir_all(prefix.join(bin).parent().unwrap()).unwrap();
+            std::fs::write(prefix.join(bin), "").unwrap();
+        }
+        std::fs::create_dir_all(paths.php_build_files_dir()).unwrap();
+        std::fs::write(paths.php_build_files_dir().join("7.2-old.toml"), "").unwrap();
+        let checked = yard_core::php_builds::Checked {
+            prefix: prefix.clone(),
+            mtime: yard_core::php_builds::mtime(&prefix.join("bin/php")).unwrap(),
+            full: Some("7.2.4".into()),
+            ini_dir: None,
+            error: None,
+        };
+        yard_core::php_builds::write_state(&paths, &[("7.2-old".to_string(), checked)].into()).unwrap();
+        let brew = yard_core::brew::Brew::new(dir.path().join("brew"));
+        assert_eq!(php_full(&paths, &brew, &"7.2-old".parse().unwrap()).to_string(), "7.2.4");
+    }
 }
