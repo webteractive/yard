@@ -236,7 +236,15 @@ from M6, `Yard.app` (Rust, GPUI) are pure JSON-RPC clients of the daemon.
   doctor's `runtime-*` and `composer-*` checks, Composer offered by `yard link`/`init` after Node, and
   Yard.app's Composer row. The spec's §21 lists what the build decided. The final review's minor
   findings were fixed in 73e4e4f, and `scripts/e2e-composer.sh` passed on the Mac mini on 2026-11-19 on
-  its first run against yardd built from it (maintainer approved the run).
+  its first run against yardd built from it (maintainer approved the run). Plan 2 (PHP builds,
+  `docs/superpowers/plans/2026-11-20-yard-runtimes-2-php-builds.md`, approved 2026-11-21, run
+  natively) is built on main with protocol 2.16: `PhpBuild` names every PHP (`8.4`, brew's
+  `8.4-zts`/`-debug`/`-debug-zts`, a user's `8.4-<label>` from `~/.yard/runtimes/php/<build>.toml`),
+  `yard_core::php_builds` answers which builds are installed and where each prefix is (nothing else
+  asks brew for a PHP keg), yardd checks path builds at reconcile step 0b into
+  `state/php-builds.json`, doctor has `php-build:` and `php-formula-gone:`, a non-plain build's
+  extensions come from pecl, and Yard.app offers Install variant…. The spec's §22 lists what the
+  build decided. `scripts/e2e-php-builds.sh` has not run yet (it installs from brew).
 - Explicit defaults (maintainer, 2026-11-19: "I want yard to be explicit on what it runs"): a
   runtime's default is an exact version written in `yard.toml` (`default_php = "8.4"`,
   `default_node = "22.23.5"`, `[runtimes.composer] default = "2.11.2"`), filled in by yardd at the
@@ -292,7 +300,10 @@ from M6, `Yard.app` (Rust, GPUI) are pure JSON-RPC clients of the daemon.
 ## Key decisions
 
 - **PHP comes from Homebrew** (`shivammathur/php` and `shivammathur/extensions`),
-  not our own builds. Homebrew is a hard dependency. Supported PHP: 7.0–8.5.
+  not our own builds. Homebrew is a hard dependency. Supported PHP: 7.0–8.5. A PHP is named by
+  its build (runtimes spec §10): brew's plain build or its zts and debug variants, or a prefix the
+  user compiled and names in `~/.yard/runtimes/php/<build>.toml`, which Yard checks and runs but
+  never installs; PHPs Yard downloads or compiles itself are parked (§10.6).
 - **Architecture A** (spec §3): `yardd` owns all state and logic; the root
   helper only takes verbs; nginx and dnsmasq come from brew. Replacing nginx
   with Rust (option C) is deferred and would sit behind the daemon API.
@@ -650,6 +661,18 @@ none). On a Mac without one, follow "Setting up a Mac" above and write down what
   writes no default into the restored file), keeps Composer's home and cache in its temp dir, and
   fails if Herd's resolver changed; ask the maintainer first. `shellcheck scripts/e2e-composer.sh`
   stays clean.
+- `scripts/e2e-php-builds.sh` — real-machine PHP builds check after `e2e-m1.sh`: `yard php install
+  8.4-zts` (a brew install), a scratch project under `$TMPDIR` isolated to it serves `PHP_ZTS = 1`;
+  a build file `~/.yard/runtimes/php/8.4-e2e.toml` naming brew's own `opt/php@8.4` as its prefix
+  (nothing compiled) is checked by `yard php install 8.4-e2e`, which installs nothing, and a second
+  project isolated to it serves PHP 8.4 from `php-fpm-8.4-e2e`, a unit apart from `php-fpm-8.4`;
+  `yard php list --json` names both kinds, doctor's `php-build:8.4-e2e` is ok, and `yard php
+  uninstall 8.4-e2e` is refused while a site runs it. It needs yardd built from this checkout (it
+  compares the commit) and brew's `php@8.4`; it refuses to start while `php@8.4-zts` is installed,
+  `~/.yard/runtimes/php` holds a file, or `php/8.4-zts` or `php/8.4-e2e` exists in the data root;
+  it backs up and restores `yard.toml` and `sites.toml`, removes the two sites, the build file, the
+  zts keg and the folders it left, and fails if Herd's resolver changed; ask the maintainer first.
+  `shellcheck scripts/e2e-php-builds.sh` stays clean.
 
 ## Verifying a change on a real machine
 
@@ -679,7 +702,7 @@ Mac that is not set up yet, follow Machines → Setting up a Mac first.
 ## Layout (planned, spec §3.2)
 
 - `crates/yard-proto` — wire types, error codes, JSON-RPC framing (shared by daemon, helper, CLI, and from M6 Yard.app, which uses the types directly).
-- `crates/yard-core` — pure logic: paths, config, port registry, site resolution, rendering, write planning, restart policy. Most unit tests live here. `services/engines/` is the engine contract, the built-ins and the recipe engine; `crates/yard-core/engines/*.toml` are the carried recipes, compiled in. `runtimes/` is the runtime contract, the runtime recipe format, the pin walk and Composer's rules; `crates/yard-core/runtimes/*.toml` are the carried runtime recipes.
+- `crates/yard-core` — pure logic: paths, config, port registry, site resolution, rendering, write planning, restart policy. Most unit tests live here. `services/engines/` is the engine contract, the built-ins and the recipe engine; `crates/yard-core/engines/*.toml` are the carried recipes, compiled in. `runtimes/` is the runtime contract, the runtime recipe format, the pin walk and Composer's rules; `crates/yard-core/runtimes/*.toml` are the carried runtime recipes. `php.rs` names PHP builds (`PhpBuild`), and `php_builds.rs` is the one place that says which builds are installed and where each prefix is (brew's kegs and the user's checked build files).
 - `crates/yard-daemon` — every side effect; the `yardd` binary and the `yard-fake-unit` test fixture.
 - `crates/yard-helper` — the root helper.
 - `crates/yard-client` — the connection to yardd that the CLI and Yard.app share (M6).

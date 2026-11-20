@@ -28,7 +28,9 @@ triggers:
   so on stderr (`yard ports`: `warning: <file> does not parse, so this is the last good
   registry: …`). `ports check` reads `ports.toml` itself and fails on it instead.
 - A flag that asks yardd for more sends params only when set (`php list --available` sends
-  `{"available": true}`, else `null`), so an older yardd still answers the plain command.
+  `{"available": true}`, else `null`), so an older yardd still answers the plain command. A field
+  an older yardd does not send reads as the old behaviour (`php list`'s KIND is `brew` when
+  `PhpInfo.kind` is absent).
 - Tests run `yard --root <tmp>` against `tests/support::MockDaemon`, never a real yardd,
   and never `helper install`. They run `yard start`/`stop` only behind a fake `launchctl` first
   on PATH and a temp `HOME` (`start_and_stop_leave_another_roots_agent_alone`), since the real

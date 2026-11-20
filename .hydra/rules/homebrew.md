@@ -35,6 +35,14 @@ triggers:
   plain `php` formula** (alias `php@8.5`, keg `opt/php`). Resolve a version as
   `opt/php@<ver>` first, else `opt/php` only when its Cellar version has the same
   major.minor. The tap also ships 5.6 and pre-release 8.6/8.7; Yard supports 7.0–8.5 only.
+- PHP builds (runtimes spec §10): brew's variants `php@<line>-zts`, `-debug` and `-debug-zts`
+  (8.5's are `php-zts` and the rest, with `php@8.5-<label>` aliases) resolve as `opt/php@<build>`,
+  else `opt/php-<label>` only when its Cellar version is the build's line; plain 8.5 is only
+  `opt/php`. Their conf.d is `etc/php/<build>/conf.d`. Ask `yard_core::php_builds` (`installed`,
+  `prefix`) or yardd's `crate::php_builds`, never `Brew::php_opt`/`installed_php_builds` directly:
+  the seam also answers a user's path builds from `state/php-builds.json`. An extension for a build
+  that is not plain comes from pecl with that build's `phpize`; shivammathur's extension formulas
+  are for the plain NTS build. `php-formula-gone` reads the tap's `Formula/` and `Aliases/`.
 - `brew install` exits 1 when it pours a keg but cannot link it: `php` (8.5) does while a
   keg-only `php@<v>` is linked (brew links one when no `php` is installed). The `php.install`
   job then succeeds if the keg is there, since Yard never uses brew's links; a cancel stays a

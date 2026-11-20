@@ -102,6 +102,14 @@ up what they add:
   refused with the line to add; `self-update` is refused; and `yard runtime uninstall` refuses the
   default and a version in use. It refuses to start while `~/.yard/installs/composer` holds any
   version or `yard.toml` has a Composer default, and removes what it installed.
+- `e2e-php-builds.sh` checks PHP builds (runtimes spec §10): `yard php install 8.4-zts` installs
+  brew's thread-safe 8.4, a site isolated to it serves `PHP_ZTS = 1` from its own pool; a build
+  file `~/.yard/runtimes/php/8.4-e2e.toml` naming brew's own `php@8.4` as its prefix (nothing is
+  compiled) is checked, installs nothing and serves a second site from `php-fpm-8.4-e2e`; `yard php
+  list` names both kinds, doctor's `php-build:8.4-e2e` is ok, and uninstalling the path build is
+  refused while a site runs it. It needs yardd built from this checkout and brew's `php@8.4`,
+  refuses to start while `php@8.4-zts` is installed or `~/.yard/runtimes/php` holds a file, and
+  removes what it added.
 
 The scripts that add or use instances check that the listeners on 3306, 5432 and 6379 (DBngin,
 Postgres.app) come out unchanged, leaving out a port Yard's own instance holds: it sleeps and wakes

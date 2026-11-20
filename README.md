@@ -10,7 +10,9 @@ To build Yard yourself or work on it, see [DEVELOPMENT.md](DEVELOPMENT.md).
 ## What it does
 
 - **PHP 7.0–8.5 side by side**, from Homebrew's `shivammathur/php` tap; each site runs the
-  version it asks for, and the `php`, `composer` and `pecl` shims follow it.
+  version it asks for, and the `php`, `composer` and `pecl` shims follow it. A site can also run
+  brew's thread-safe or debug build of a line (`8.4-zts`, `8.4-debug`) or a PHP you compiled
+  (`8.4-<label>`), each in a pool of its own (see PHP builds).
 - **Explicit defaults**: what a project with no pin runs is an exact version written in
   `yard.toml` (`default_php = "8.4"`, `default_node = "22.23.5"`, `[runtimes.composer] default =
   "2.11.2"`), never a rule inside Yard. When one is missing, yardd writes it from what is installed
@@ -115,6 +117,29 @@ verifies certificates against `~/.yard/php/<version>/ca-bundle.pem`, brew's publ
 Yard's CA, so one site can call another over `https://`. Yard rebuilds it when brew updates its
 certificates. To use another bundle, set `openssl.cafile` and `curl.cainfo` in that version's
 `99-overrides.ini`.
+
+## PHP builds
+
+A PHP is named by its build: `8.4` is brew's plain build, `8.4-zts`, `8.4-debug` and
+`8.4-debug-zts` are brew's variants (`yard php install 8.4-zts`), and `8.4-<label>` is one you
+built yourself. Name it in `~/.yard/runtimes/php/<build>.toml`:
+
+```toml
+schema = 1
+name = "8.4-asan"                  # the file's name; zts, debug and debug-zts are brew's
+description = "8.4 with AddressSanitizer"
+[source]
+kind = "path"
+prefix = "/Users/me/php-builds/8.4-asan"   # holds bin/php, sbin/php-fpm, bin/php-config, bin/phpize
+```
+
+yardd checks it when it first sees it and whenever its `bin/php` changes: `php-config --version`
+must be the name's line. Then `.yard`'s `php = "8.4-asan"`, `yard isolate 8.4-asan` or
+`default_php` run it, in its own pool; `yard php install 8.4-asan` only checks it, and `yard
+doctor`'s `php-build:8.4-asan` says what the check found. Its `php-config --ini-dir` is mirrored
+into Yard's conf.d. An extension for a variant or a build of your own comes from pecl, built with
+that build's own `phpize`; `composer.json`'s `require.php` only ever picks brew's plain builds.
+Yard never runs a PHP from Herd's or DBngin's folders.
 
 ## Old PHP and MySQL
 
@@ -231,11 +256,11 @@ error, 3 `yardd` is not running.
 | `yard init [name] [--local] [--force] [--replace] [--yes]` | yes | Writes a `.yard` for the current project from its settings: the managed one in Yard's data root (`sites/<name>/.yard`, nothing added to the repo), or with `--local` `<project>/.yard`, moving a managed one there. A committed `.yard` always wins and is applied. It links the project, moves its `php`, `node`, `secure` and `docroot` out of `sites.toml`, and installs what the file needs (PHP, then extensions, then services, then Node) after asking. An existing `.yard` is kept; `--force` rewrites the keys Yard detects and keeps the rest. When the name already serves another directory, it moves that site here, keeping how it serves; it asks first (or takes `--replace`) only when this directory has its own `.yard`, the name's managed `.yard` was written for another directory (kept as `.yard-backup`), or the name is a proxy. |
 | `yard proxy <name> <url>` / `unproxy <name>` | yes | Serves `<name>.yard` by proxying to a URL. |
 | `yard docroot <path> [--site <name>]` | yes | Sets the directory a site serves, e.g. `public`. Refused for a site with a committed `.yard`, which owns its docroot: edit the file. For a managed `.yard` it edits that file. |
-| `yard isolate <ver> [--site <name>]` / `unisolate [--site <name>]` | yes | Runs a site on its own installed PHP version, or the default again. The site defaults to the one containing the current directory. Refused for a site with a committed `.yard`: edit its `php`. For a managed `.yard` it edits that file. |
+| `yard isolate <ver> [--site <name>]` / `unisolate [--site <name>]` | yes | Runs a site on its own installed PHP build (`8.4`, `8.4-zts`, `8.4-<label>`), or the default again. The site defaults to the one containing the current directory. Refused for a site with a committed `.yard`: edit its `php`. For a managed `.yard` it edits that file. |
 | `yard secure [site]` / `unsecure [site]` | yes | Serves a site over HTTPS with a certificate from Yard's CA, its http URL redirecting there, or plain HTTP again. The site defaults to the one containing the current directory. Refused for a site with a committed `.yard`: edit its `secure`. For a managed `.yard` it edits that file. |
 | `yard trust` / `untrust` | yes | Adds Yard's CA to your login keychain as trusted, or removes it; macOS asks for your password. |
-| `yard php [list] [--available]` | yes | Installed PHP versions, the default, the sites on each and its pool; `--available` also lists the supported versions that are not installed (a yardd before protocol 2.11 refuses it; restart it). |
-| `yard php install <ver>` / `uninstall <ver>` | yes | Installs or removes a PHP version (7.0–8.5) with brew, showing brew's output; Ctrl-C cancels it. Homebrew 6+ must trust the formula or its tap (`brew trust`): Yard asks `brew trust --json=v1` first and refuses with `FORMULA_UNTRUSTED` instead of installing; on a terminal the CLI then asks `Trust <formula> (from the <tap> tap)? [y/N]` and, on yes, trusts that formula and retries. `--yes` never answers it. `uninstall` is refused while the version is the default, a site is isolated to it or names it in its `.yard`, or it has extensions you added. |
+| `yard php [list] [--available]` | yes | Installed PHP builds, each one's kind (brew's plain build, a `variant` or a `path` build of your own), the default, the sites on each and its pool; `--available` also lists the supported versions that are not installed and each line's variants to install (a yardd before protocol 2.11 refuses it; restart it). |
+| `yard php install <ver>` / `uninstall <ver>` | yes | Installs or removes a PHP build with brew, showing brew's output; Ctrl-C cancels it: a line (7.0–8.5) or brew's thread-safe or debug variant of one (`8.4-zts`, `8.4-debug`, `8.4-debug-zts`). For a build of your own (below) `install` checks it and installs nothing, and `uninstall` is refused: delete its file. Homebrew 6+ must trust the formula or its tap (`brew trust`): Yard asks `brew trust --json=v1` first and refuses with `FORMULA_UNTRUSTED` instead of installing; on a terminal the CLI then asks `Trust <formula> (from the <tap> tap)? [y/N]` and, on yes, trusts that formula and retries. `--yes` never answers it. `uninstall` is refused while the version is the default, a site is isolated to it or names it in its `.yard`, or it has extensions you added. |
 | `yard php default <ver>` | yes | Makes an installed version the default (`default_php` in `yard.toml`). With none written, yardd writes 8.4 when it is installed, else the newest installed line. |
 | `yard node [list] [--available [<major>]]` | yes | Installed Node versions, the default and the sites on each; `--available` adds the newest release of each line (or one major) from nodejs.org. |
 | `yard node install [<spec>]` / `uninstall <version>` | yes | Installs a Node version (`22`, `22.17`, `16.14.0`, `lts/iron`, `lts/*`; with none, the one the current directory pins) with fnm, installing fnm with brew first if it is missing; Ctrl-C cancels it. `uninstall` takes an installed version and is refused with `NODE_IN_USE` while the default or a linked site would be left with no version to run. |

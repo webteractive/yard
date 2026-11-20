@@ -166,11 +166,12 @@ ports.toml                    # port registry and active profile (§7)
 services.toml                 # the service instances (§8.2), one [services."<instance>"] table each, and [emailulator] path (M4d)
 state/hashes.json             # hash of every generated file as Yard last wrote it
 state/php-modules.json        # each PHP keg's compiled-in modules (`php -n -m`), keyed by its canonical path
+state/php-builds.json         # each path PHP build's check: prefix, bin/php mtime, php-config's version and ini dir, or its error (runtimes spec §10.3)
 state/tunnels.json            # M5, 0600: each named tunnel's Cloudflare id, name, credentials path and routed hosts, and the DNS records left (dns_left)
 dnsmasq/dnsmasq.conf          # generated
 php/<ver>/php.ini             # generated
 php/<ver>/fpm.conf            # generated
-php/<ver>/conf.d/             # generated: brew's conf.d mirrored (10-brew-<file>.ini) and extension inis (50-<ext>.ini)
+php/<ver>/conf.d/             # generated: brew's conf.d mirrored (10-brew-<file>.ini; a path build's php-config --ini-dir as 10-build-<file>.ini) and extension inis (50-<ext>.ini)
 php/<ver>/conf.d/99-overrides.ini   # USER-OWNED, never written by Yard except via `php config set`
 php/<ver>/pecl.conf           # generated before each pecl run: a PEAR user config (§4.3)
 nginx/nginx.conf              # generated
@@ -200,6 +201,7 @@ node/lts.toml                 # generated: LTS codename → major, refreshed on 
 installs/<key>/<version>/     # runtime versions Yard downloaded (Composer's composer.phar), built in installs/<key>/.stage-* and renamed into place
 installs/<key>/<version>/.yard-install.toml  # generated: the version, URL, SHA-256, the PHP it needs, when; a directory without it is not installed
 runtimes/                     # the user's runtime recipes (runtimes spec §5; not read until its plan 3)
+runtimes/php/<build>.toml     # USER-OWNED: a PHP build of one's own, named by its prefix (runtimes spec §10.3)
 cache/<key>/                  # a runtime's {cache}
 yardd.sock
 ```
@@ -217,6 +219,14 @@ each generated file; `yard doctor` reports generated files that were hand-edited
 ### 4.1 Versions
 
 - Supported: 7.0, 7.1, 7.2, 7.3, 7.4, 8.0–8.5.
+- A PHP is named by its **build** (runtimes spec §10, 2026-11-21): a line (`8.4`, brew's plain
+  build), brew's variant of one (`8.4-zts`, `8.4-debug`, `8.4-debug-zts`, from
+  `shivammathur/php/php@<build>`), or a build of one's own (`8.4-<label>`, any line from 7.0, named
+  by `~/.yard/runtimes/php/<build>.toml`). `<ver>` below, and the `php/<ver>/` paths, the socket
+  `run/php-<ver>.sock` and the unit `php-fpm-<ver>`, take any build name; a plain build's are as
+  they always were. Each build has its own pool. A path build is never installed or removed by
+  Yard: `yard php install` checks it, `uninstall` names its file to delete. An extension for a
+  build that is not brew's plain one comes from pecl.
 - `yard php install <ver>` → `brew install shivammathur/php/php@<ver>`, streamed
   as a job (§6.2). Installed versions are read from brew's kegs, not registered in
   `yard.toml` (decided 2026-10-20), so a version installed with brew directly counts too.
@@ -238,7 +248,10 @@ each generated file; `yard doctor` reports generated files that were hand-edited
   installed), whether it is the default, the sites on it and its pool's state.
   `--available` (`php.list { available: true }`, protocol 2.11) also lists every supported
   version that is not installed, its pool cell `not installed → yard php install <ver>`; with
-  no params the answer is unchanged, so an older yardd still answers the plain list.
+  no params the answer is unchanged, so an older yardd still answers the plain list. Since
+  protocol 2.16 each row has its build's `kind` (`brew`, `variant`, `path`), shown as a KIND
+  column, and with `--available` a plain line's `variants` not installed, listed under the table
+  as the install command.
 - FPM is launched by `yardd`, never by brew:
   ```
   <brew prefix>/opt/php@<ver>/sbin/php-fpm --nodaemonize \
@@ -361,8 +374,8 @@ quoted when it holds spaces or `;`.
 ### 4.5 Version resolution and isolation
 
 For a site, the version is the first match of:
-1. The `.yard` at the project's root (project-file spec §5): its `php`, a major.minor
-   version. A site with a `.yard` refuses `yard isolate`,
+1. The `.yard` at the project's root (project-file spec §5): its `php`, a build name
+   (`8.4`, `8.4-zts`, `8.4-<label>`). A site with a `.yard` refuses `yard isolate`,
    `secure` and `docroot` (`SITE_HAS_PROJECT_FILE`): the file owns them. Without one,
    the site's managed `.yard` (`sites/<name>/.yard`, managed-file spec §4), while its
    `project` is the site's path; those commands then edit it.

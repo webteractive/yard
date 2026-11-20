@@ -64,7 +64,11 @@ triggers:
   7.0.10). Service formulae come from `fake-formulae.json` (`brew info --json=v2` objects)
   for `search`, `info --json=v2` (one or several names: it fails when any is unknown, as brew does) and `install`.
   An install of the formula named in `fake-brew-link-fail` pours its keg and then exits 1 as brew's
-  link step does.
+  link step does. `Fixture::add_php(build)` takes any build name (`8.4`, `8.4-zts`) and makes
+  `opt/php@<build>` and `etc/php/<build>/conf.d`. A path PHP build in a test is a prefix the test
+  makes (`sbin/php-fpm` the fake, `bin/php-config` a script printing a version and an ini dir), a
+  file in `paths.php_build_files_dir()`, and either a reconcile (which checks it) or a record
+  written with `yard_core::php_builds::write_state`.
 - The fake `cloudflared` (`Fixture::add_cloudflared`, at brew's keg path) keeps its state beside
   itself: `calls` (one line per call), `tunnels.json` (`create`, `list` by `--name` or `--id`, `delete`), `dns-records`
   and `foreign-zones` (`route dns`), and the switches `not-ready` (`/ready` answers 503),

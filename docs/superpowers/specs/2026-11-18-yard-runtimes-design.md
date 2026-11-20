@@ -430,7 +430,7 @@ reasons by version (`require.php` checks, Composer's rule, extension formula nam
   `run/php-<build>.sock`, unit `php-fpm-<build>` (`yard restart php-fpm-8.4-zts`; the reserved
   `php-fpm` prefix in `services/engines/key.rs` already covers it). `8.4`'s stay exactly as they
   are.
-- Builds below 7.0 are refused (`PHP_UNSUPPORTED`, tabled 2026-11-01). A user build may be a
+- Builds below 7.0 are refused (`PHP_UNSUPPORTED`, tabled 2026-11-01; built as `INVALID_ARGUMENT`, §22). A user build may be a
   version brew's list does not carry (8.6-dev); doctor's `php-build:<build>` is `ok` with a note
   saying so **(my call)**.
 
@@ -471,7 +471,8 @@ directory gets is a behaviour change for every project, and nobody asked for it)
 
 ### 10.4 What differs for a build that is not brew's plain one
 
-- **Extensions:** `yard ext add` with a brew formula is refused (`EXT_NOT_FOR_BUILD`, hint `yard
+- **Extensions** (built otherwise, §22: such a build's extension skips brew and comes from pecl):
+  `yard ext add` with a brew formula is refused (`EXT_NOT_FOR_BUILD`, hint `yard
   ext add <name> --pecl`): shivammathur's extension formulas are built for the plain NTS build. pecl
   runs with the build's own `phpize`/`php-config`; bundled toggles work as today.
 - **conf.d mirror:** a variant's is `etc/php/<build>/conf.d`; a path build's is
@@ -668,3 +669,50 @@ local HTTPS fixture.
   (the maintainer accepted this, 2026-11-21, rather than the shim refusing it). The checksum still
   comes from getcomposer.org beside the phar, so it guards integrity, not authenticity, past TLS;
   checking Composer's `.asc` signature is left for later.
+
+## 22. What plan 2's build decided (2026-11-21)
+
+Plan 2 (`docs/superpowers/plans/2026-11-20-yard-runtimes-2-php-builds.md`) built §10 with
+protocol 2.16. Where the build departs from the text above, this section is the record.
+
+- **`PhpBuild` wraps `PhpVersion`.** `PhpVersion` stays the line (Copy, ordered); `PhpBuild {
+  version, label }` names every PHP and orders by line, then label (`8.4` < `8.4-debug` < `8.4-zts`).
+  Version reasoning (`require.php`, Composer's PHP rule, extension formulas, the 7.3
+  `decorate_workers_output` switch) reads `build.version`.
+- **One seam.** `yard_core::php_builds::{installed, prefix}` answer which builds are installed and
+  where each prefix is; nothing outside it and `brew.rs` asks brew for a PHP keg. yardd's
+  `php_builds` runs them on the real filesystem and holds the check.
+- **No `PHP_UNSUPPORTED`** (§10.1): a build below 7.0 is `INVALID_ARGUMENT`, as a version was,
+  with a message naming the 7.0 floor.
+- **No `--pecl`, no `EXT_NOT_FOR_BUILD`** (§10.4): `yard ext add` has no `--pecl` flag, since it
+  already falls back to pecl; for a build that is not brew's plain one it skips brew and its trust
+  gate and builds with pecl directly, so nothing needs refusing.
+- **`require.php` picks plain builds only**, and so does the `default_php` yardd writes: a variant
+  or a user build runs only where something names it.
+- **A path build** is checked at reconcile step 0b (before the defaults), when first seen and
+  whenever its prefix or `bin/php`'s mtime (nanoseconds) changes; `php-config --version` and
+  `--ini-dir` run by absolute path with a cleared environment and a 5 s timeout. It counts as
+  installed while its record has no error, its file is there and `bin/php` is as recorded. The
+  periodic scan fingerprints each build file and its `bin/php` mtime, so a file added or a prefix
+  rebuilt is checked within the scan. Its full version, for Composer's rule and `yard info`, is the
+  recorded `php-config --version`.
+- **`yard php install <path build>`** reconciles and says `PHP <build> is ready: PHP <full> from
+  <prefix>`, or fails `PHP_NOT_INSTALLED` with the check's error and `edit <file>, then yard
+  doctor`; with no file it fails naming the file to write. **Uninstall is refused** (`INVALID_ARGUMENT`,
+  `Yard installed nothing for <build>`, hint the file to remove), after the in-use check every build
+  gets.
+- **Needs.** A missing variant is `Need::Php` (installable); a missing path build is `Need::Manual {
+  what: "PHP <build>", command: "write ~/.yard/runtimes/php/<build>.toml" }`. A PHP site with no
+  `.yard` whose build is not installed (a default written by hand, an isolation brew lost) is now on
+  its setup page with that need, which names `yard php install <build>`, instead of a pool that
+  cannot start; this holds for plain builds too.
+- **Doctor**: `php-build:<build>`'s ok note, for a line outside 7.0–8.5, says Yard has no brew build
+  of it to compare with (the tap does carry pre-release 8.6 and 8.7, so "brew's tap carries no
+  8.6" would be wrong). It warns while a build is unchecked or its `bin/php` changed since.
+  `php-formula-gone:<build>` reads the tap's `Formula/` and `Aliases/` files, never `brew info`.
+- **Protocol 2.16**: `PhpInfo.kind` (`brew`, `variant`, `path`) and, with `available`,
+  `PhpInfo.variants` (a plain line's variants not installed); both optional. `yard php list` adds
+  a KIND column and, with `--available`, each line's variants to install under the table.
+- **Yard.app**: a Kind column, and **Install variant…** in the selected plain build's controls
+  (not on every row, per the app rule); a path build has no Install or Uninstall. A variant of a
+  line whose plain build is not installed is installed from the CLI.
