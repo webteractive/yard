@@ -2085,6 +2085,31 @@ fn runtime_ids(report: &DoctorReport) -> Vec<&str> {
         .collect()
 }
 
+/// A Composer installed before an advisory covered it keeps running (refusing it would stop every
+/// project on it), so doctor names it and how to move off it.
+#[tokio::test]
+async fn an_installed_composer_an_advisory_covers_is_named() {
+    let e = env().await;
+    put_composer(&e.fx.paths, "2.7.7");
+    put_composer(&e.fx.paths, "2.11.2");
+    let report = e.offline(&e.helper).await;
+    let c = only(&report, "composer-insecure:2.7.7");
+    assert_eq!(c.status, CheckStatus::Warn, "{c:?}");
+    assert!(
+        c.message.starts_with("Composer 2.7.7 is installed and has a known security flaw ("),
+        "{}",
+        c.message
+    );
+    assert!(c.message.ends_with("; Composer 2.11.2 and later are fixed"), "{}", c.message);
+    assert_eq!(
+        c.hint.as_deref(),
+        Some(
+            "yard runtime install composer 2.11.2, move what runs 2.7.7 onto it, then yard runtime uninstall composer 2.7.7"
+        )
+    );
+    assert!(!report.checks.iter().any(|c| c.id == "composer-insecure:2.11.2"));
+}
+
 #[tokio::test]
 async fn a_written_composer_default_that_is_gone_is_named_as_the_default() {
     let e = env().await;

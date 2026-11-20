@@ -21,7 +21,7 @@ To build Yard yourself or work on it, see [DEVELOPMENT.md](DEVELOPMENT.md).
   PHP below 7.2.5, which the default cannot run, gets its own pin to the 2.2 LTS, written by Yard
   in its managed `.yard` or `sites.toml` (a committed `.yard` is yours: `yard link` and `yard
   doctor` name the line to add), and a `.yard` can pin any version (`[runtimes] composer = "2.2"`) except one with a known
-  security flaw (any a published composer/composer advisory covers: below 2.2.32, and 2.3.0 to 2.11.1 as of 0.1.11), which Yard never installs. `composer self-update` is refused: `yard runtime install
+  security flaw (any a published composer/composer advisory covers: below 2.2.32, and 2.3.0 to 2.11.1 as of 0.1.11), which Yard never installs; `yard doctor` warns about one installed before its advisory. `composer self-update` is refused: `yard runtime install
   composer <version>` adds versions. Until Yard has installed a Composer, `composer` in a project
   on PHP 7.2.5 or later still runs brew's (saying so on stderr, and `yard doctor` lists those
   sites under `composer-brew`); this lasts one release. To move over, run `yard runtime install

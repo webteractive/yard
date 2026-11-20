@@ -132,7 +132,7 @@ fn refuse_insecure(recipe: &RuntimeRecipe, version: &RuntimeVersion) -> Result<(
             recipe.name, flaw.advisory, recipe.name, flaw.below
         ),
     )
-    .with_hint(format!("yard runtime install {} 2", recipe.key)))
+    .with_hint(format!("yard runtime install {} {}", recipe.key, flaw.below)))
 }
 
 async fn index_pick(

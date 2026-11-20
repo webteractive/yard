@@ -10,7 +10,7 @@ use support::daemon::{Client, prepared, run_job};
 use yard_core::Paths;
 use yard_core::runtimes::Origin;
 use yard_core::runtimes::recipe::{RuntimeRecipe, parse_runtime_recipe};
-use yard_core::runtimes::version::VersionSpec;
+use yard_core::runtimes::version::{RuntimeVersion, VersionSpec};
 use yard_core::services::engines::LoadOptions;
 use yard_daemon::events::EventBus;
 use yard_daemon::jobs::{JobCtx, Jobs};
@@ -265,6 +265,14 @@ async fn a_composer_with_a_known_flaw_is_refused_before_downloading() {
         let error = error.unwrap_or_else(|| panic!("{v} was installed"));
         assert_eq!(error.code, ErrorCode::InvalidArgument, "{v}");
         assert!(error.message.contains("GHSA-w6hj-6587-3jh5"), "{v}: {}", error.message);
+        // The first fixed version of the flawed one's own line, which runs where it ran.
+        let below_2_3 = v.parse::<RuntimeVersion>().unwrap() < "2.3.0".parse().unwrap();
+        let fixed = if below_2_3 { "2.2.32" } else { "2.11.2" };
+        assert_eq!(
+            error.hint.as_deref(),
+            Some(format!("yard runtime install composer {fixed}").as_str()),
+            "{v}"
+        );
         assert!(lines.iter().all(|l| !l.contains("downloading")), "{v}: {lines:?}");
         assert!(!f.paths.install_root("composer", v).exists(), "{v}");
     }

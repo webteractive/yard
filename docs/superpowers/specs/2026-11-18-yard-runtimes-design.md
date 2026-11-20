@@ -530,7 +530,8 @@ changes:** `.yard` `node`, `default_node`, `yard node install|uninstall|list|def
 `runtime:<key>` (recipe broken or on its last good version), `runtime-missing:<site>:<key>` (a site
 uses it and its version is not installed, or it falls back to a default `yard.toml` does not name yet;
 explicit-defaults spec §7), `runtime-unknown:<site>:<key>`, `composer-php:<site>` (the
-pinned Composer cannot run on the site's PHP), `composer-brew` (info, §9.3), `php-build:<build>`,
+pinned Composer cannot run on the site's PHP), `composer-brew` (info, §9.3), `<key>-insecure:<version>`
+(an installed version an `[[insecure]]` range covers, §21), `php-build:<build>`,
 `php-formula-gone:<build>`, and today's Node checks moved onto the contract.
 
 ## 15. Data root
@@ -661,6 +662,9 @@ local HTTPS fixture.
   the carried recipe, in a release. The recipe format
   gained `[[insecure]]` ranges, and an install of a version in one is refused before anything is
   fetched (`INVALID_ARGUMENT`, naming the advisory and the first fixed version, hint `yard runtime
-  install composer 2`), whoever asks; a version already installed keeps running. The checksum still
+  install composer <first fixed>`, the flawed version's own line), whoever asks. A version already
+  installed keeps running, since refusing it would stop every project on it; doctor warns
+  `composer-insecure:<version>` with the fixed version to install and the uninstall to run after
+  (the maintainer accepted this, 2026-11-21, rather than the shim refusing it). The checksum still
   comes from getcomposer.org beside the phar, so it guards integrity, not authenticity, past TLS;
   checking Composer's `.asc` signature is left for later.

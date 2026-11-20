@@ -313,6 +313,7 @@ pub async fn run(input: DoctorInput<'_>) -> DoctorReport {
         if let Some(yard) = &view.yard {
             checks.extend(not_exact_checks(paths, &registry, yard));
         }
+        checks.extend(insecure_checks(paths, &registry));
         // What yardd wrote since it started, so a filled-in default is never a surprise.
         checks.extend(view.defaults_written.iter().map(|w| {
             let id = match &w.site {
@@ -728,6 +729,32 @@ fn not_exact_checks(
                 format!("yard runtime install {key} {spec}"),
             ),
         });
+    }
+    checks
+}
+
+/// `<key>-insecure:<version>` for each installed version a recipe's `[[insecure]]` range covers:
+/// one installed before its advisory keeps running, since refusing it would stop every project
+/// on it, so doctor names it and the way off it (runtimes spec §21).
+fn insecure_checks(paths: &Paths, runtimes: &yard_core::runtimes::Runtimes) -> Vec<Check> {
+    let mut checks = vec![];
+    for rt in runtimes.iter() {
+        let recipe = rt.recipe();
+        for (v, _) in crate::runtimes::installed(paths, &recipe.key) {
+            let Some(flaw) = recipe.insecure_for(&v) else { continue };
+            checks.push(warn(
+                &format!("{}-insecure:{v}", recipe.key),
+                format!(
+                    "{} {v} is installed and has a known security flaw ({}); {} {} and later are fixed",
+                    recipe.name, flaw.advisory, recipe.name, flaw.below
+                ),
+                format!(
+                    "yard runtime install {key} {}, move what runs {v} onto it, then yard runtime uninstall {key} {v}",
+                    flaw.below,
+                    key = recipe.key
+                ),
+            ));
+        }
     }
     checks
 }
