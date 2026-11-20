@@ -229,6 +229,7 @@ pub async fn run(input: DoctorInput<'_>) -> DoctorReport {
         },
     });
     checks.extend(stale_brew_inis(brew, &installed_php));
+    checks.extend(php_build_checks(paths, brew, input.home));
 
     checks.push(match &view.config_error {
         None => ok("config", "yard.toml, sites.toml and ports.toml parse"),
@@ -988,6 +989,71 @@ fn php_constraint(site: &SiteInfo, installed: &[PhpBuild]) -> Option<Check> {
     };
     let id = format!("php-constraint:{}", site.name);
     Some(warn(&id, format!("{} wants php {wanted} (composer.json) but runs {runs}", site.name), hint))
+}
+
+/// `php-build:<build>` for each PHP build file (runtimes spec §10.3): fails for one that does
+/// not load or whose prefix failed yardd's check, naming the file to edit, and is ok naming the
+/// version and prefix, noting when Yard has no brew build of that line to compare it with.
+/// `php-formula-gone:<build>` (§10.5) warns when an installed keg's formula has left
+/// shivammathur's tap, read from the tap's files as the trust gate reads them; with the tap
+/// missing it says nothing. Yard does nothing on its own about either.
+fn php_build_checks(paths: &Paths, brew: &Brew, home: &Path) -> Vec<Check> {
+    let mut checks = vec![];
+    let (files, errors) = yard_core::php_builds::load_build_files(paths, home);
+    for e in errors {
+        let file = e.data.as_ref().and_then(|d| d["file"].as_str().map(str::to_string)).unwrap_or_default();
+        let stem = Path::new(&file).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+        checks.push(fail(&format!("php-build:{stem}"), e.message.clone(), format!("edit {file}")));
+    }
+    let state = yard_core::php_builds::read_state(paths);
+    for build in files {
+        let name = build.name.to_string();
+        let id = format!("php-build:{name}");
+        let file = paths.php_build_files_dir().join(format!("{name}.toml"));
+        checks.push(match state.get(&name) {
+            None => warn(&id, format!("{name} has not been checked yet"), "yard start: yardd checks it as it starts"),
+            Some(c) if c.error.is_some() => {
+                fail(&id, format!("{name}: {}", c.error.as_deref().unwrap_or_default()), format!("edit {}", file.display()))
+            }
+            Some(c) if yard_core::php_builds::mtime(&c.prefix.join("bin/php")) != Some(c.mtime) => warn(
+                &id,
+                format!("{name}'s bin/php changed since yardd checked it"),
+                "yardd checks it again within 30 s",
+            ),
+            Some(c) => {
+                let full = c.full.as_deref().unwrap_or("?");
+                let mut message = format!("{name} runs PHP {full} from {}", c.prefix.display());
+                if !yard_core::php::SUPPORTED.contains(&build.name.version) {
+                    let line = build.name.version;
+                    message.push_str(&format!(
+                        "; Yard has no brew build of {line} to compare it with, so it checks only what is here"
+                    ));
+                }
+                ok(&id, message)
+            }
+        });
+    }
+    let tap = brew.prefix.join("Library/Taps/shivammathur/homebrew-php");
+    if tap.is_dir() {
+        let exists = |p: &Path| p.exists();
+        let read_link = |p: &Path| std::fs::read_link(p).ok();
+        for b in brew.installed_php_builds(&exists, &read_link) {
+            let formula = format!("php@{b}");
+            if tap.join(format!("Formula/{formula}.rb")).exists()
+                || tap.join(format!("Aliases/{formula}")).exists()
+            {
+                continue;
+            }
+            checks.push(warn(
+                &format!("php-formula-gone:{b}"),
+                format!(
+                    "brew's shivammathur/php no longer has {formula}; its keg stays, but brew's library upgrades can break it"
+                ),
+                format!("build it yourself and add ~/.yard/runtimes/php/{}-<label>.toml", b.version),
+            ));
+        }
+    }
+    checks
 }
 
 /// `brew-ini:<v>/<file>` warns about an ini in brew's conf.d that loads a `.so` by a path that

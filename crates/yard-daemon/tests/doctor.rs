@@ -2269,3 +2269,99 @@ async fn a_committed_old_project_without_a_pin_is_named() {
     );
     assert_eq!(std::fs::read_to_string(&file).unwrap(), "php = \"7.1\"\n", "never edited");
 }
+
+// ---- PHP builds (runtimes spec §10.3, §10.5) ----
+
+/// A prefix with a build's programs, a build file for it and the check's record.
+fn path_build(e: &Env, name: &str, full: &str, error: Option<&str>) -> std::path::PathBuf {
+    let prefix = e.fx.root.path().join(format!("builds/{name}"));
+    for bin in yard_core::php_builds::PROGRAMS {
+        std::fs::create_dir_all(prefix.join(bin).parent().unwrap()).unwrap();
+        std::fs::write(prefix.join(bin), "").unwrap();
+    }
+    let dir = e.fx.paths.php_build_files_dir();
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join(format!("{name}.toml")),
+        format!(
+            "schema = 1\nname = \"{name}\"\n[source]\nkind = \"path\"\nprefix = {:?}\n",
+            prefix.display().to_string()
+        ),
+    )
+    .unwrap();
+    let mut state = yard_core::php_builds::read_state(&e.fx.paths);
+    state.insert(
+        name.to_string(),
+        yard_core::php_builds::Checked {
+            prefix: prefix.clone(),
+            mtime: yard_core::php_builds::mtime(&prefix.join("bin/php")).unwrap(),
+            full: Some(full.to_string()),
+            ini_dir: None,
+            error: error.map(str::to_string),
+        },
+    );
+    yard_core::php_builds::write_state(&e.fx.paths, &state).unwrap();
+    prefix
+}
+
+#[tokio::test]
+async fn a_path_build_is_ok_and_says_so_when_brew_has_no_such_line() {
+    let e = env().await;
+    let prefix = path_build(&e, "8.6-dev", "8.6.0", None);
+    let report = e.offline(&e.helper).await;
+    let c = only(&report, "php-build:8.6-dev");
+    assert_eq!(c.status, CheckStatus::Ok, "{c:?}");
+    assert_eq!(
+        c.message,
+        format!(
+            "8.6-dev runs PHP 8.6.0 from {}; Yard has no brew build of 8.6 to compare it with, so it checks only what is here",
+            prefix.display()
+        )
+    );
+    path_build(&e, "8.4-asan", "8.4.3", None);
+    let report = e.offline(&e.helper).await;
+    assert_eq!(only(&report, "php-build:8.4-asan").status, CheckStatus::Ok);
+}
+
+#[tokio::test]
+async fn a_path_build_that_fails_its_check_is_named() {
+    let e = env().await;
+    path_build(&e, "8.4-asan", "8.3.14", Some("bin/php-config says 8.3.14, but 8.4-asan is a PHP 8.4 build"));
+    let broken = e.fx.paths.php_build_files_dir().join("8.4-zts.toml");
+    std::fs::write(&broken, "schema = 1\nname = \"8.4-zts\"\n[source]\nkind = \"path\"\nprefix = \"/x\"\n")
+        .unwrap();
+    let report = e.offline(&e.helper).await;
+    let c = only(&report, "php-build:8.4-asan");
+    assert_eq!(c.status, CheckStatus::Fail, "{c:?}");
+    assert!(c.message.contains("bin/php-config says 8.3.14, but 8.4-asan is a PHP 8.4 build"), "{c:?}");
+    let file = e.fx.paths.php_build_files_dir().join("8.4-asan.toml");
+    assert_eq!(c.hint.as_deref(), Some(format!("edit {}", file.display()).as_str()));
+    let c = only(&report, "php-build:8.4-zts");
+    assert_eq!(c.status, CheckStatus::Fail, "{c:?}");
+    assert!(c.message.contains(&broken.display().to_string()) && c.message.contains("line 2"), "{c:?}");
+    assert_eq!(c.hint.as_deref(), Some(format!("edit {}", broken.display()).as_str()));
+}
+
+#[tokio::test]
+async fn a_keg_whose_formula_left_the_tap_warns() {
+    let e = env().await;
+    e.fx.add_php("7.0");
+    let report = e.offline(&e.helper).await;
+    assert!(!report.checks.iter().any(|c| c.id.starts_with("php-formula-gone")), "no tap, no check");
+    let tap = e.fx.brew.path().join("Library/Taps/shivammathur/homebrew-php");
+    std::fs::create_dir_all(tap.join("Formula")).unwrap();
+    std::fs::create_dir_all(tap.join("Aliases")).unwrap();
+    std::fs::write(tap.join("Formula/php@8.4.rb"), "").unwrap();
+    let report = e.offline(&e.helper).await;
+    let c = only(&report, "php-formula-gone:7.0");
+    assert_eq!(c.status, CheckStatus::Warn, "{c:?}");
+    assert_eq!(
+        c.message,
+        "brew's shivammathur/php no longer has php@7.0; its keg stays, but brew's library upgrades can break it"
+    );
+    assert_eq!(c.hint.as_deref(), Some("build it yourself and add ~/.yard/runtimes/php/7.0-<label>.toml"));
+    assert!(!report.checks.iter().any(|c| c.id == "php-formula-gone:8.4"), "{report:#?}");
+    std::fs::write(tap.join("Aliases/php@7.0"), "").unwrap();
+    let report = e.offline(&e.helper).await;
+    assert!(!report.checks.iter().any(|c| c.id == "php-formula-gone:7.0"));
+}
