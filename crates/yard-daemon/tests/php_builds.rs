@@ -194,19 +194,15 @@ async fn a_rebuilt_path_build_of_another_line_stops_counting() {
         s = site(&mut c, "asan").await;
     }
     assert_eq!(s["needs"][0]["kind"], "manual", "{s}");
-    assert!(
-        support::wait_until(
-            || !std::process::Command::new("pgrep")
-                .arg("-f")
-                .arg("8.4-asan/fpm.conf")
-                .status()
-                .unwrap()
-                .success(),
-            std::time::Duration::from_secs(5)
-        )
-        .await
-    );
-    assert!(!unit_running(&mut c, "php-fpm-8.4-asan").await);
+    let mut stopped = false;
+    for _ in 0..100 {
+        if !unit_running(&mut c, "php-fpm-8.4-asan").await {
+            stopped = true;
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    assert!(stopped, "php-fpm-8.4-asan still runs");
     d.shutdown().await.unwrap();
 }
 
@@ -263,5 +259,24 @@ async fn php_list_shows_builds_and_offers_variants() {
     assert!(row("8.4-zts").get("variants").is_none(), "{list}");
     let plain = c.call("php.list", Value::Null).await.unwrap();
     assert!(plain.as_array().unwrap().iter().all(|r| r.get("variants").is_none()), "{plain}");
+    d.shutdown().await.unwrap();
+}
+
+/// A check that failed is tried again once php-config changes, though bin/php does not: the
+/// fix a user makes for "php-config says 8.3" is to php-config.
+#[tokio::test]
+async fn a_failed_check_is_retried_once_php_config_changes() {
+    let d = prepared("").await;
+    let (prefix, ini_dir) = user_build(&d, "8.3.14");
+    build_file(&d, &prefix);
+    let d = d.start().await;
+    let mut c = d.client().await;
+    let state_file = d.fx.paths.php_builds_state();
+    let failed = || std::fs::read_to_string(&state_file).unwrap_or_default().contains("8.3.14");
+    assert!(support::wait_until(failed, std::time::Duration::from_secs(5)).await, "never checked");
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    php_config(&prefix, "8.4.3", &ini_dir);
+    let got = wait_for(&mut c, |b| b.iter().any(|n| n == "8.4-asan")).await;
+    assert!(got.iter().any(|n| n == "8.4-asan"), "{got:?}");
     d.shutdown().await.unwrap();
 }

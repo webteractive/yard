@@ -87,7 +87,7 @@ pub fn fill_needs(
             // install, rather than a pool that cannot start (runtimes spec §10.2). A .yard that
             // does not parse is its own error.
             if !projects.contains_key(&site.name) && !installed.contains(&v) {
-                site.needs = vec![yard_core::php_builds::need(&v)];
+                site.needs = vec![yard_core::php_builds::need(paths, &v)];
             }
             continue;
         };
@@ -109,7 +109,7 @@ pub fn fill_needs(
             managed.is_some_and(|exts| exts.keys().any(|k| k.eq_ignore_ascii_case(m)))
                 || loaded.contains(&m.to_lowercase())
         };
-        site.needs = project::needs(file, &v, &installed, &has);
+        site.needs = project::needs(paths, file, &v, &installed, &has);
         site.needs
             .extend(services.into_iter().flat_map(|(s, engines)| project::service_needs(file, s, engines)));
         site.needs.extend(project::emailulator_need(file, mail_reachable, emailulator.is_some()));

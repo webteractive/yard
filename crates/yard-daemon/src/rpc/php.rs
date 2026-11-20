@@ -121,6 +121,13 @@ fn install_path_build(ctx: &Context, v: PhpBuild) -> Result<JobStarted, YardErro
     }
     let (paths, reconciler) = (ctx.paths.clone(), ctx.reconciler.clone());
     Ok(ctx.jobs.start("php-install", move |job: JobCtx| async move {
+        // Asked to install it, check it afresh: a php-config that timed out once is tried again.
+        let mut state = yard_core::php_builds::read_state(&paths);
+        if state.remove(&v.to_string()).is_some()
+            && let Err(e) = yard_core::php_builds::write_state(&paths, &state)
+        {
+            job.line(format!("cannot clear the last check of {v}: {e}"));
+        }
         reconciler.reconcile().await?;
         match yard_core::php_builds::recorded(&paths, &v) {
             Some(c) => {

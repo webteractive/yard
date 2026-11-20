@@ -2295,6 +2295,8 @@ fn path_build(e: &Env, name: &str, full: &str, error: Option<&str>) -> std::path
         yard_core::php_builds::Checked {
             prefix: prefix.clone(),
             mtime: yard_core::php_builds::mtime(&prefix.join("bin/php")).unwrap(),
+            config_mtime: None,
+            file_mtime: None,
             full: Some(full.to_string()),
             ini_dir: None,
             error: error.map(str::to_string),

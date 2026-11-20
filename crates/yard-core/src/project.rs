@@ -286,13 +286,14 @@ fn inside(path: &Path) -> bool {
 /// module is present for `v`; while `v` is not installed it can only know what
 /// `yard.toml` manages, so every other listed extension is a need until PHP is there.
 pub fn needs(
+    paths: &Paths,
     file: &ProjectFile,
     v: &PhpBuild,
     installed: &[PhpBuild],
     has_ext: &dyn Fn(&str) -> bool,
 ) -> Vec<Need> {
     let php = v.to_string();
-    let missing_php = (!installed.contains(v)).then(|| crate::php_builds::need(v));
+    let missing_php = (!installed.contains(v)).then(|| crate::php_builds::need(paths, v));
     let missing_exts = file
         .extensions
         .iter()
@@ -748,16 +749,19 @@ mod tests {
         let php = Need::Php { php: "7.3".into() };
         let redis = Need::Extension { name: "redis".into(), php: "7.3".into() };
         // Missing PHP: what yard.toml manages for it is known, compiled-in modules are not.
-        assert_eq!(needs(&file, &v("7.3"), &[v("8.4")], &|_| false), [php.clone(), redis.clone()]);
-        assert_eq!(needs(&file, &v("7.3"), &[v("8.4")], &|m| m == "redis"), [php]);
-        assert_eq!(needs(&file, &v("7.3"), &[v("7.3")], &|m| m == "redis"), []);
-        assert_eq!(needs(&file, &v("7.3"), &[v("7.3")], &|_| false), [redis]);
+        assert_eq!(
+            needs(&crate::Paths::new("/r"), &file, &v("7.3"), &[v("8.4")], &|_| false),
+            [php.clone(), redis.clone()]
+        );
+        assert_eq!(needs(&crate::Paths::new("/r"), &file, &v("7.3"), &[v("8.4")], &|m| m == "redis"), [php]);
+        assert_eq!(needs(&crate::Paths::new("/r"), &file, &v("7.3"), &[v("7.3")], &|m| m == "redis"), []);
+        assert_eq!(needs(&crate::Paths::new("/r"), &file, &v("7.3"), &[v("7.3")], &|_| false), [redis]);
         let pinned = parse_ok("extensions = [\"xdebug-2.9.8\"]\n");
         assert_eq!(
-            needs(&pinned, &v("8.4"), &[v("8.4")], &|_| false),
+            needs(&crate::Paths::new("/r"), &pinned, &v("8.4"), &[v("8.4")], &|_| false),
             [Need::Extension { name: "xdebug-2.9.8".into(), php: "8.4".into() }]
         );
-        assert_eq!(needs(&pinned, &v("8.4"), &[v("8.4")], &|m| m == "xdebug"), []);
+        assert_eq!(needs(&crate::Paths::new("/r"), &pinned, &v("8.4"), &[v("8.4")], &|m| m == "xdebug"), []);
     }
 
     fn v(s: &str) -> crate::PhpBuild {
@@ -769,16 +773,35 @@ mod tests {
     fn a_missing_path_build_is_a_manual_need() {
         let file = parse_ok("php = \"8.4-asan\"\n");
         assert_eq!(
-            needs(&file, &v("8.4-asan"), &[v("8.4")], &|_| true),
+            needs(&crate::Paths::new("/r"), &file, &v("8.4-asan"), &[v("8.4")], &|_| true),
             [Need::Manual {
                 what: "PHP 8.4-asan".into(),
                 command: "write ~/.yard/runtimes/php/8.4-asan.toml".into()
             }]
         );
         assert_eq!(
-            needs(&file, &v("8.4-zts"), &[v("8.4")], &|_| true),
+            needs(&crate::Paths::new("/r"), &file, &v("8.4-zts"), &[v("8.4")], &|_| true),
             [Need::Php { php: "8.4-zts".into() }]
         );
+    }
+    /// A build whose file is there failed Yard's check: the page sends the user to doctor,
+    /// not to write a file they already have.
+    #[test]
+    fn a_path_build_that_failed_its_check_points_at_doctor() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = crate::Paths::new(dir.path());
+        std::fs::create_dir_all(paths.php_build_files_dir()).unwrap();
+        std::fs::write(paths.php_build_files_dir().join("8.4-asan.toml"), "").unwrap();
+        assert_eq!(
+            crate::php_builds::need(&paths, &v("8.4-asan")),
+            Need::Manual {
+                what: "PHP 8.4-asan, whose build failed Yard's check,".into(),
+                command: "yard doctor".into()
+            }
+        );
+        let other = crate::Paths::new(dir.path().join("none"));
+        let need = crate::php_builds::need(&other, &v("8.4-asan"));
+        assert!(matches!(&need, Need::Manual { command, .. } if command.starts_with("write ")), "{need:?}");
     }
 
     fn service_err(text: &str) -> YardError {

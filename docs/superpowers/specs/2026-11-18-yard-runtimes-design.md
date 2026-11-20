@@ -690,8 +690,12 @@ protocol 2.16. Where the build departs from the text above, this section is the 
 - **`require.php` picks plain builds only**, and so does the `default_php` yardd writes: a variant
   or a user build runs only where something names it.
 - **A path build** is checked at reconcile step 0b (before the defaults), when first seen and
-  whenever its prefix or `bin/php`'s mtime (nanoseconds) changes; `php-config --version` and
-  `--ini-dir` run by absolute path with a cleared environment and a 5 s timeout. It counts as
+  whenever its prefix or the mtime (nanoseconds) of its `bin/php`, its `bin/php-config` or its
+  build file changes, so fixing `php-config` or editing the file is checked again without touching
+  `bin/php`; `yard php install <build>` drops the record and checks afresh (a `php-config` that
+  timed out once). `php-config --version` and `--ini-dir` run by absolute path with a cleared
+  environment, a 5 s timeout, and yardd's usual spawn hooks (inherited sockets closed, the fork
+  settled). It counts as
   installed while its record has no error, its file is there and `bin/php` is as recorded. The
   periodic scan fingerprints each build file and its `bin/php` mtime, so a file added or a prefix
   rebuilt is checked within the scan. Its full version, for Composer's rule and `yard info`, is the
@@ -702,7 +706,10 @@ protocol 2.16. Where the build departs from the text above, this section is the 
   `Yard installed nothing for <build>`, hint the file to remove), after the in-use check every build
   gets.
 - **Needs.** A missing variant is `Need::Php` (installable); a missing path build is `Need::Manual {
-  what: "PHP <build>", command: "write ~/.yard/runtimes/php/<build>.toml" }`. A PHP site with no
+  what: "PHP <build>", command: "write ~/.yard/runtimes/php/<build>.toml" }`, or, when its file is
+  there and failed the check, `yard doctor`. The `php` shim answers a `.yard` naming a missing
+  variant with `yard init` and one naming a missing path build with the seam's own hint (`write
+  <file>` or `yard doctor`). A PHP site with no
   `.yard` whose build is not installed (a default written by hand, an isolation brew lost) is now on
   its setup page with that need, which names `yard php install <build>`, instead of a pool that
   cannot start; this holds for plain builds too.

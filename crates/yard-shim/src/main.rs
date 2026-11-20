@@ -21,6 +21,7 @@ use yard_core::config::yard::load_yard_for_shim;
 use yard_core::config::yard::parse_yard;
 use yard_core::config::{SiteEntry, SitesConfig, YardConfig, load_sites};
 use yard_core::node::{LtsMap, install_hint, installed, pick};
+use yard_core::php::BuildKind;
 use yard_core::php::full_version;
 use yard_core::project::ProjectFile;
 use yard_core::runtimes::Runtimes;
@@ -185,12 +186,15 @@ impl Php {
         let brew = Brew::from_env(&exists)?;
         let opt = yard_core::php_builds::prefix(&paths, &brew, &v, &exists, &|p| std::fs::read_link(p).ok())
             .map_err(|e| match &source {
-                // The project asks for it, so `yard init` there is what installs it.
-                Source::Project(file) | Source::Managed(file) => YardError::new(
-                    ErrorCode::FormulaMissing,
-                    format!("PHP {v} is not installed ({})", file.display()),
-                )
-                .with_hint("yard init"),
+                // The project asks for it, so `yard init` there is what installs it; a build of
+                // one's own is a file to write, which only the seam's own hint names.
+                Source::Project(file) | Source::Managed(file) if v.kind() != BuildKind::Path => {
+                    YardError::new(
+                        ErrorCode::FormulaMissing,
+                        format!("PHP {v} is not installed ({})", file.display()),
+                    )
+                    .with_hint("yard init")
+                }
                 _ => e,
             })?;
         Ok(Php { paths, yard, broken, sites, cwd, v, source, brew, opt })

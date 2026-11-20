@@ -44,7 +44,7 @@ pub struct Installed {
     php: Vec<PhpBuild>,
     /// Each PHP build file and its `bin/php`'s mtime, so a file added or a prefix rebuilt is
     /// seen before yardd has checked it.
-    php_files: BTreeMap<String, Option<i64>>,
+    php_files: BTreeMap<String, Vec<Option<i64>>>,
     node: Vec<NodeVersion>,
     runtimes: BTreeMap<String, Vec<RuntimeVersion>>,
 }

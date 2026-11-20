@@ -654,6 +654,8 @@ mod tests {
         let checked = yard_core::php_builds::Checked {
             prefix: prefix.clone(),
             mtime: yard_core::php_builds::mtime(&prefix.join("bin/php")).unwrap(),
+            config_mtime: None,
+            file_mtime: None,
             full: Some("7.2.4".into()),
             ini_dir: None,
             error: None,

@@ -144,6 +144,8 @@ fn the_php_shim_runs_a_path_builds_binary() {
         let checked = yard_core::php_builds::Checked {
             prefix: prefix.clone(),
             mtime,
+            config_mtime: None,
+            file_mtime: None,
             full: Some("8.4.3".into()),
             ini_dir: None,
             error: None,
@@ -172,6 +174,25 @@ fn the_php_shim_runs_a_path_builds_binary() {
         stderr.contains("PHP 8.4-asan is not installed") && stderr.contains("hint: yard doctor"),
         "{stderr}"
     );
+}
+
+/// A `.yard` naming a build that is not there: brew's variant is `yard init`'s to install, but a
+/// build of one's own is a file to write, which `yard init` cannot do.
+#[test]
+fn a_project_file_naming_a_missing_build_names_what_installs_it() {
+    let s = setup();
+    std::fs::write(s.project.join(".yard"), "php = \"8.4-zts\"\n").unwrap();
+    let stderr = String::from_utf8_lossy(&run(&s, &[], false).stderr).into_owned();
+    assert!(
+        stderr.contains("PHP 8.4-zts is not installed") && stderr.contains("hint: yard init"),
+        "{stderr}"
+    );
+    std::fs::write(s.project.join(".yard"), "php = \"8.4-asan\"\n").unwrap();
+    let out = run(&s, &[], false);
+    assert_eq!(out.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("PHP 8.4-asan is not installed"), "{stderr}");
+    assert!(stderr.contains("hint: write ") && stderr.contains("runtimes/php/8.4-asan.toml"), "{stderr}");
 }
 
 #[test]

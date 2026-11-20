@@ -133,8 +133,9 @@ kind = "path"
 prefix = "/Users/me/php-builds/8.4-asan"   # holds bin/php, sbin/php-fpm, bin/php-config, bin/phpize
 ```
 
-yardd checks it when it first sees it and whenever its `bin/php` changes: `php-config --version`
-must be the name's line. Then `.yard`'s `php = "8.4-asan"`, `yard isolate 8.4-asan` or
+yardd checks it when it first sees it and whenever its `bin/php`, its `bin/php-config` or the file
+changes (`yard php install 8.4-asan` checks it again on demand): `php-config --version` must be the
+name's line. Then `.yard`'s `php = "8.4-asan"`, `yard isolate 8.4-asan` or
 `default_php` run it, in its own pool; `yard php install 8.4-asan` only checks it, and `yard
 doctor`'s `php-build:8.4-asan` says what the check found. Its `php-config --ini-dir` is mirrored
 into Yard's conf.d. An extension for a variant or a build of your own comes from pecl, built with

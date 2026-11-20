@@ -129,6 +129,11 @@ pub fn load_build_files(paths: &Paths, home: &Path) -> (Vec<BuildFile>, Vec<Yard
 pub struct Checked {
     pub prefix: PathBuf,
     pub mtime: i64,
+    /// `bin/php-config`'s and the build file's mtimes then: a fix to either is checked again.
+    #[serde(default)]
+    pub config_mtime: Option<i64>,
+    #[serde(default)]
+    pub file_mtime: Option<i64>,
     pub full: Option<String>,
     pub ini_dir: Option<PathBuf>,
     pub error: Option<String>,
@@ -170,9 +175,14 @@ fn usable(paths: &Paths, b: &PhpBuild) -> Option<Checked> {
     .then_some(checked)
 }
 
-/// What a site needs when build `b` is not installed: brew's install, or the user's own file.
-pub fn need(b: &PhpBuild) -> Need {
+/// What a site needs when build `b` is not installed: brew's install, or for a build of the
+/// user's own the file to write, or doctor's word on why the one that is there failed its check.
+pub fn need(paths: &Paths, b: &PhpBuild) -> Need {
     match b.kind() {
+        BuildKind::Path if paths.php_build_files_dir().join(format!("{b}.toml")).is_file() => Need::Manual {
+            what: format!("PHP {b}, whose build failed Yard's check,"),
+            command: "yard doctor".to_string(),
+        },
         BuildKind::Path => {
             Need::Manual { what: format!("PHP {b}"), command: format!("write ~/.yard/runtimes/php/{b}.toml") }
         }
@@ -224,15 +234,25 @@ pub fn prefix(
     Err(YardError::new(ErrorCode::PhpNotInstalled, format!("PHP {b} is not installed")).with_hint(hint))
 }
 
-/// Each build file's name and its `bin/php`'s mtime (`None` when it does not load), so the
-/// periodic scan sees a build file added, removed or rebuilt without running `php-config`.
-pub fn fingerprint(paths: &Paths, home: &Path) -> BTreeMap<String, Option<i64>> {
+/// The mtimes a check is keyed on: the build's `bin/php` and `bin/php-config`, and its file.
+pub fn check_key(paths: &Paths, b: &BuildFile) -> [Option<i64>; 3] {
+    [
+        mtime(&b.prefix.join("bin/php")),
+        mtime(&b.prefix.join("bin/php-config")),
+        mtime(&paths.php_build_files_dir().join(format!("{}.toml", b.name))),
+    ]
+}
+
+/// Each build file's name and its check key (empty when it does not load), so the periodic
+/// scan sees a build file added, removed, edited or its prefix rebuilt without running
+/// `php-config`.
+pub fn fingerprint(paths: &Paths, home: &Path) -> BTreeMap<String, Vec<Option<i64>>> {
     let (loaded, errors) = load_build_files(paths, home);
-    let mut out: BTreeMap<String, Option<i64>> =
-        loaded.iter().map(|b| (b.name.to_string(), mtime(&b.prefix.join("bin/php")))).collect();
+    let mut out: BTreeMap<String, Vec<Option<i64>>> =
+        loaded.iter().map(|b| (b.name.to_string(), check_key(paths, b).to_vec())).collect();
     for e in errors {
         let file = e.data.as_ref().and_then(|d| d["file"].as_str().map(str::to_string));
-        out.insert(file.unwrap_or(e.message), None);
+        out.insert(file.unwrap_or(e.message), vec![]);
     }
     out
 }
@@ -320,6 +340,8 @@ mod tests {
         let checked = Checked {
             prefix: built.clone(),
             mtime: mtime(&built.join("bin/php")).unwrap(),
+            config_mtime: None,
+            file_mtime: None,
             full: Some("8.4.3".into()),
             ini_dir: None,
             error: None,

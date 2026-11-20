@@ -5,7 +5,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use yard_core::brew::Brew;
-use yard_core::php_builds::{Checked, mtime, read_state, write_state};
+use yard_core::php_builds::{Checked, read_state, write_state};
 use yard_core::{Paths, PhpBuild};
 use yard_proto::YardError;
 
@@ -36,11 +36,16 @@ pub fn check(paths: &Paths, home: &Path) -> BTreeMap<String, Checked> {
     let mut now = BTreeMap::new();
     for file in files {
         let name = file.name.to_string();
-        let mtime = mtime(&file.prefix.join("bin/php"));
-        let reused = old.get(&name).filter(|c| c.prefix == file.prefix && Some(c.mtime) == mtime);
+        let [mtime, config_mtime, file_mtime] = yard_core::php_builds::check_key(paths, &file);
+        let reused = old.get(&name).filter(|c| {
+            c.prefix == file.prefix
+                && Some(c.mtime) == mtime
+                && c.config_mtime == config_mtime
+                && c.file_mtime == file_mtime
+        });
         let checked = match reused {
             Some(c) => c.clone(),
-            None => check_one(&file.name, &file.prefix, mtime),
+            None => Checked { config_mtime, file_mtime, ..check_one(&file.name, &file.prefix, mtime) },
         };
         now.insert(name, checked);
     }
@@ -56,6 +61,8 @@ fn check_one(name: &PhpBuild, prefix: &Path, mtime: Option<i64>) -> Checked {
     let mut checked = Checked {
         prefix: prefix.to_path_buf(),
         mtime: mtime.unwrap_or(0),
+        config_mtime: None,
+        file_mtime: None,
         full: None,
         ini_dir: None,
         error: None,
@@ -86,15 +93,20 @@ fn check_one(name: &PhpBuild, prefix: &Path, mtime: Option<i64>) -> Checked {
 
 /// `program arg`'s first line, trimmed, within PHP_CONFIG_TIMEOUT.
 fn run(program: &Path, arg: &str) -> Result<String, String> {
-    let mut child = std::process::Command::new(program)
-        .arg(arg)
+    use std::os::unix::process::CommandExt;
+    let mut cmd = std::process::Command::new(program);
+    cmd.arg(arg)
         .env_clear()
         .env("PATH", "/usr/bin:/bin:/usr/sbin:/sbin")
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::null())
-        .spawn()
-        .map_err(|e| format!("{} {arg} did not run: {e}", program.display()))?;
+        .stderr(std::process::Stdio::null());
+    // As every process yardd starts: no inherited socket reaches a user's script, and the fork
+    // does not abort in a library's fork handler.
+    // SAFETY: the hook makes only async-signal-safe calls.
+    unsafe { cmd.pre_exec(crate::fds::cloexec_inherited) };
+    crate::fds::settle_before_fork();
+    let mut child = cmd.spawn().map_err(|e| format!("{} {arg} did not run: {e}", program.display()))?;
     let started = std::time::Instant::now();
     loop {
         match child.try_wait() {
