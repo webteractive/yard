@@ -10,6 +10,7 @@ pub mod hint;
 pub mod jobs;
 pub mod locate;
 pub mod logs;
+pub mod php;
 pub mod refresh;
 pub mod settle;
 pub mod setup;

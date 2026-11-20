@@ -22,7 +22,8 @@ use yard_proto::methods::{ExtAddParams, ExtParams, PhpConfigParams, PhpParams};
 /// The table's columns, with their widths.
 pub fn columns() -> Vec<Column> {
     vec![
-        Column::fixed("Version", 80.),
+        Column::fixed("Version", 110.),
+        Column::fixed("Kind", 80.),
         Column::fixed("Default", 90.).pill(),
         Column::flex("Sites").grow(2.),
         Column::flex("Pool"),
@@ -34,11 +35,33 @@ pub fn overrides_file(env: &AppEnv, version: &str) -> Option<PathBuf> {
     version.parse().ok().map(|v| env.paths().php_overrides(&v))
 }
 
-/// The selected installed version's controls: Make default and Uninstall… (spec §4, PHP: they
-/// repeated on every row).
+/// The selected installed build's controls: Install variant… (brew's thread-safe and debug
+/// builds of a plain line, runtimes spec §10), Make default and Uninstall… (spec §4, PHP: they
+/// repeated on every row). A build of the user's own has no Uninstall…: Yard installed nothing.
 fn version_controls(env: &AppEnv, v: &yard_proto::PhpInfo) -> Vec<AnyElement> {
     let n = v.version.clone();
     let mut out: Vec<AnyElement> = vec![];
+    let variants = yard_app_model::php::variant_choices(v);
+    if !variants.is_empty() {
+        let options: Vec<SharedString> = variants.iter().map(|b| SharedString::from(b.clone())).collect();
+        let e = env.clone();
+        out.push(
+            Picker::new(format!("php:{n}:variant"), "Install variant…", options, None)
+                .placeholder("Install variant…")
+                .on_select(move |i, _, cx| {
+                    let b = variants[i].clone();
+                    job(
+                        &e,
+                        format!("php:{b}:install"),
+                        api::PHP_INSTALL,
+                        PhpParams { php: b.clone() },
+                        format!("Install PHP {b}"),
+                        cx,
+                    )
+                })
+                .into_any_element(),
+        );
+    }
     if !v.default {
         let (e, n1) = (env.clone(), n.clone());
         out.push(
@@ -55,6 +78,9 @@ fn version_controls(env: &AppEnv, v: &yard_proto::PhpInfo) -> Vec<AnyElement> {
                 })
                 .into_any_element(),
         );
+    }
+    if !yard_app_model::php::yard_installs(v) {
+        return out;
     }
     let (e, n2) = (env.clone(), n.clone());
     out.push(
@@ -112,7 +138,7 @@ pub fn php(env: &AppEnv, window: &mut Window, cx: &mut App) -> AnyElement {
             (true, None) => String::new(),
         };
         let mut actions = div().flex().gap(px(4.));
-        if !v.installed {
+        if !v.installed && yard_app_model::php::yard_installs(v) {
             let (e, n3) = (env.clone(), n.clone());
             actions = actions.child(
                 Button::new(format!("php:{n}:install"), "Install")
@@ -134,6 +160,7 @@ pub fn php(env: &AppEnv, window: &mut Window, cx: &mut App) -> AnyElement {
             n.clone(),
             vec![
                 n.clone().into(),
+                yard_app_model::php::kind_label(v).into(),
                 (if v.default { "default" } else { "" }).into(),
                 sites.into(),
                 pool.into(),

@@ -22,6 +22,8 @@ pub struct Picker {
     selected: Option<usize>,
     disabled: Option<SharedString>,
     on_select: Option<super::Callback<usize>>,
+    /// What the button shows while nothing is selected; `—` without one.
+    placeholder: Option<SharedString>,
 }
 
 impl Picker {
@@ -31,7 +33,22 @@ impl Picker {
         options: Vec<SharedString>,
         selected: Option<usize>,
     ) -> Picker {
-        Picker { id: id.into(), label: label.into(), options, selected, disabled: None, on_select: None }
+        Picker {
+            id: id.into(),
+            label: label.into(),
+            options,
+            selected,
+            disabled: None,
+            on_select: None,
+            placeholder: None,
+        }
+    }
+
+    /// Shows `text` while nothing is selected, for a picker that acts (Install variant…) rather
+    /// than holds a choice.
+    pub fn placeholder(mut self, text: impl Into<SharedString>) -> Self {
+        self.placeholder = Some(text.into());
+        self
     }
 
     /// Disabled, saying why (`set in /p/.yard`).
@@ -66,7 +83,12 @@ impl RenderOnce for Picker {
             window.use_keyed_state(ElementId::Name(format!("{}:bounds", self.id).into()), cx, |_, _| {
                 Bounds::<Pixels>::default()
             });
-        let current = self.selected.and_then(|i| self.options.get(i)).cloned().unwrap_or_else(|| "—".into());
+        let current = self
+            .selected
+            .and_then(|i| self.options.get(i))
+            .cloned()
+            .or_else(|| self.placeholder.clone())
+            .unwrap_or_else(|| "—".into());
         let disabled = self.disabled.clone();
         let toggle = open.clone();
         let a11y = self.a11y();
