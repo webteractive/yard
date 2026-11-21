@@ -103,6 +103,8 @@ pub enum SourceDef {
     Fnm,
     /// PHP's, from brew's kegs (carried only).
     Brew,
+    /// No `[source]`: every `[versions]` entry is a `path` the user installed.
+    Paths,
 }
 
 /// A vendor's version index (carried recipes only, spec §6.2).
@@ -243,7 +245,7 @@ struct Raw {
     insecure: Vec<Spanned<RawInsecure>>,
     #[serde(default)]
     shims: BTreeMap<Spanned<String>, Spanned<RawShim>>,
-    source: toml::Table,
+    source: Option<toml::Table>,
     #[serde(default)]
     versions: BTreeMap<Spanned<String>, Spanned<RawVersion>>,
 }
@@ -411,7 +413,10 @@ pub fn parse_runtime_recipe(
         Some(r) => return Err(at.at(r, format!("runs_on {:?} must be php or node", r.get_ref()))),
     };
 
-    let source = source(&at, raw.source, carried, opts)?;
+    let source = match raw.source {
+        Some(table) => source(&at, table, carried, opts)?,
+        None => SourceDef::Paths,
+    };
 
     let names = |list: &Option<Spanned<Vec<String>>>, what: &str| -> Result<Vec<String>, RecipeError> {
         let Some(list) = list else { return Ok(vec![]) };
@@ -553,6 +558,12 @@ pub fn parse_runtime_recipe(
             .map_err(|e| at.at(v, format!("[versions]: {e}; name an exact version such as \"1.2.4\"")))?;
         let e = entry.get_ref();
         let item = match (&e.sha256, &e.path) {
+            _ if source == SourceDef::Paths && e.path.is_none() => {
+                return Err(at.at(
+                    entry,
+                    "a sha256 version is a download: add [source] kind = \"download\" with its url, or make it a path",
+                ));
+            }
             (Some(h), None) if h.len() == 64 && h.bytes().all(|b| b.is_ascii_hexdigit()) => {
                 VersionEntry::Sha256(h.to_lowercase())
             }
@@ -569,6 +580,9 @@ pub fn parse_runtime_recipe(
         && versions.is_empty()
     {
         return Err(at.header("source", "a download source needs [versions] entries or an index"));
+    }
+    if source == SourceDef::Paths && versions.is_empty() {
+        return Err(at.err(None, "a recipe needs a [source], or [versions] entries naming a path each"));
     }
 
     Ok(RuntimeRecipe {

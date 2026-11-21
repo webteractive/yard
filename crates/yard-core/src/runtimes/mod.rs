@@ -6,9 +6,11 @@ pub mod recipe;
 pub mod resolve;
 pub mod select;
 pub mod shim;
+pub mod user;
 pub mod version;
 
-use recipe::{Driver, RuntimeRecipe, SourceDef};
+use recipe::{Driver, RecipeError, RuntimeRecipe, SourceDef};
+use std::collections::BTreeMap;
 use std::fmt::Debug;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -113,20 +115,99 @@ impl Runtime for RecipeRuntime {
     }
 }
 
-/// Every runtime this Yard knows, by key.
+/// Every runtime this Yard knows, by key, and the user's recipes that did not load.
 #[derive(Debug, Clone)]
 pub struct Runtimes {
     list: Vec<Arc<dyn Runtime>>,
+    /// Recipe files that did not load and left no runtime behind.
+    errors: Vec<RecipeError>,
+    /// Recipe files that did not load while a runtime of their key runs on: the file's last
+    /// good version, or the carried recipe it shadowed (spec §5.3).
+    stale: BTreeMap<String, RecipeError>,
+}
+
+fn runtime(recipe: RuntimeRecipe) -> Arc<dyn Runtime> {
+    Arc::new(RecipeRuntime { recipe })
 }
 
 impl Runtimes {
-    /// The carried recipes (this round reads no user recipes).
+    /// The carried recipes alone.
     pub fn carried() -> Runtimes {
-        let list = carried::all()
-            .into_iter()
-            .map(|recipe| Arc::new(RecipeRuntime { recipe }) as Arc<dyn Runtime>)
-            .collect();
-        Runtimes { list }
+        let list = carried::all().into_iter().map(runtime).collect();
+        Runtimes { list, errors: Vec::new(), stale: BTreeMap::new() }
+    }
+
+    /// The carried recipes with the user's, `user`, one result per file in file-name order
+    /// (spec §5.3), as `Engines::with_user` does for engines. A recipe replaces a carried one
+    /// with its key (only `composer` can be: the parser refuses `php` and `node`). A file that
+    /// does not load keeps its key's last good version from `last_good`, else the carried
+    /// recipe it shadowed, else leaves no runtime. A recipe whose shim a recipe loaded before
+    /// it already has does not load, naming that one (§5.2). `last_good` becomes this load's
+    /// good versions; a key with no file any more is forgotten.
+    pub fn with_user(
+        user: Vec<Result<RuntimeRecipe, RecipeError>>,
+        last_good: &mut BTreeMap<String, RuntimeRecipe>,
+    ) -> Runtimes {
+        let mut by_key: BTreeMap<String, RuntimeRecipe> =
+            carried::all().into_iter().map(|r| (r.key.clone(), r)).collect();
+        let mut errors = Vec::new();
+        let mut stale = BTreeMap::new();
+        let mut kept = BTreeMap::new();
+        // Which user recipe owns each shim so far, for the second claim's error.
+        let mut owners: BTreeMap<String, String> = BTreeMap::new();
+        for result in user {
+            let result = result.and_then(|recipe| {
+                match recipe.shims.keys().find_map(|n| owners.get(n).map(|o| (n.clone(), o.clone()))) {
+                    Some((name, owner)) => Err(RecipeError {
+                        file: match &recipe.origin {
+                            Origin::User(f) => f.clone(),
+                            Origin::Carried => PathBuf::from(format!("{}.toml", recipe.key)),
+                        },
+                        line: None,
+                        message: format!(
+                            "shim {name} is the {owner} recipe's already; give this recipe's shim another name"
+                        ),
+                    }),
+                    None => Ok(recipe),
+                }
+            });
+            match result {
+                Ok(recipe) => {
+                    for name in recipe.shims.keys() {
+                        owners.insert(name.clone(), recipe.key.clone());
+                    }
+                    kept.insert(recipe.key.clone(), recipe.clone());
+                    by_key.insert(recipe.key.clone(), recipe);
+                }
+                Err(e) => {
+                    let key = e.file.file_stem().and_then(|s| s.to_str()).unwrap_or_default().to_string();
+                    if let Some(good) = last_good.get(&key) {
+                        for name in good.shims.keys() {
+                            owners.entry(name.clone()).or_insert_with(|| key.clone());
+                        }
+                        kept.insert(key.clone(), good.clone());
+                        by_key.insert(key.clone(), good.clone());
+                        stale.insert(key, e);
+                    } else if by_key.get(&key).is_some_and(|r| r.origin == Origin::Carried) {
+                        stale.insert(key, e);
+                    } else {
+                        errors.push(e);
+                    }
+                }
+            }
+        }
+        *last_good = kept;
+        Runtimes { list: by_key.into_values().map(runtime).collect(), errors, stale }
+    }
+
+    /// The recipe files that did not load and left no runtime.
+    pub fn errors(&self) -> &[RecipeError] {
+        &self.errors
+    }
+
+    /// Why `key`'s recipe file did not load, while its runtime runs on an older version.
+    pub fn stale(&self, key: &str) -> Option<&RecipeError> {
+        self.stale.get(key)
     }
 
     pub fn get(&self, key: &str) -> Option<&Arc<dyn Runtime>> {

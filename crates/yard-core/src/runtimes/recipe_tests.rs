@@ -239,3 +239,120 @@ fn carried_composer_names_its_flawed_versions() {
         assert!(composer.insecure_for(&v.parse().unwrap()).is_none(), "{v}");
     }
 }
+
+// User recipes in the registry (runtimes spec §5.3, plan 3 Task 1).
+
+fn composer_user() -> String {
+    format!(
+        r#"schema = 1
+key = "composer"
+name = "My Composer"
+runs_on = "php"
+
+[shims.composer]
+exec = ["{{php}}", "{{home}}/composer.phar"]
+
+[source]
+kind = "download"
+url = "https://example.com/{{version}}/composer.phar"
+file = "composer.phar"
+
+[versions."2.11.2"]
+sha256 = "{HASH}"
+"#
+    )
+}
+
+#[test]
+fn a_user_recipe_joins_the_carried_ones() {
+    let rt = Runtimes::with_user(vec![user(&bun())], &mut Default::default());
+    let b = rt.get("bun").unwrap();
+    assert!(matches!(b.origin(), Origin::User(_)));
+    assert_eq!(rt.by_shim("bun").unwrap().key(), "bun");
+    for key in ["php", "node", "composer"] {
+        assert!(rt.get(key).is_some(), "{key}");
+    }
+    assert!(rt.errors().is_empty());
+}
+
+#[test]
+fn a_user_composer_replaces_the_carried_one() {
+    let rt =
+        Runtimes::with_user(vec![user_named(&composer_user(), "composer.toml")], &mut Default::default());
+    assert_eq!(rt.get("composer").unwrap().display(), "My Composer");
+    assert!(matches!(rt.get("composer").unwrap().origin(), Origin::User(_)));
+}
+
+#[test]
+fn a_broken_user_composer_keeps_the_carried_one() {
+    let broken = user_named("schema = 1\nkey = \"composer\"\n", "composer.toml");
+    let rt = Runtimes::with_user(vec![broken], &mut Default::default());
+    assert_eq!(rt.get("composer").unwrap().origin(), &Origin::Carried);
+    assert!(rt.stale("composer").is_some());
+    assert!(rt.errors().is_empty());
+}
+
+#[test]
+fn a_broken_recipe_keeps_its_last_good_version() {
+    let mut last_good = std::collections::BTreeMap::new();
+    let _ = Runtimes::with_user(vec![user(&bun())], &mut last_good);
+    let broken = user(&bun().replace("name = \"Bun\"", "name = \"Bun\"\nbogus = 1"));
+    let rt = Runtimes::with_user(vec![broken], &mut last_good);
+    assert_eq!(rt.get("bun").unwrap().display(), "Bun");
+    let stale = rt.stale("bun").unwrap();
+    assert!(stale.line.is_some(), "{stale:?}");
+    let rt = Runtimes::with_user(vec![], &mut last_good);
+    assert!(rt.get("bun").is_none());
+    assert!(last_good.is_empty());
+}
+
+#[test]
+fn a_broken_recipe_with_no_last_good_version_is_an_error() {
+    let rt = Runtimes::with_user(vec![user("schema = 1\nkey = \"bun\"\n")], &mut Default::default());
+    assert!(rt.get("bun").is_none());
+    assert_eq!(rt.errors().len(), 1);
+}
+
+#[test]
+fn a_second_recipe_claiming_a_shim_fails_naming_the_first() {
+    let a = user_named(&bun().replace("key = \"bun\"", "key = \"a-bun\""), "a-bun.toml");
+    let b = user_named(&bun().replace("key = \"bun\"", "key = \"b-bun\""), "b-bun.toml");
+    let rt = Runtimes::with_user(vec![a, b], &mut Default::default());
+    assert!(rt.get("a-bun").is_some());
+    assert!(rt.get("b-bun").is_none());
+    let e = &rt.errors()[0];
+    assert!(e.file.ends_with("b-bun.toml"), "{e:?}");
+    assert!(e.message.contains("a-bun"), "{}", e.message);
+}
+
+#[test]
+fn a_paths_only_recipe_needs_no_source() {
+    let text = "schema = 1\nkey = \"py\"\nname = \"Python\"\n\n[shims.py]\nexec = [\"{home}/bin/python3\"]\n\n[versions.\"3.9\"]\npath = \"/usr\"\n";
+    let r = user_named(text, "py.toml").unwrap();
+    assert_eq!(r.source, recipe::SourceDef::Paths);
+    let with_hash = format!("{text}\n[versions.\"3.10\"]\nsha256 = \"{HASH}\"\n");
+    let e = user_named(&with_hash, "py.toml").unwrap_err();
+    assert!(e.line.is_some(), "{e:?}");
+    assert!(e.message.contains("kind = \"download\""), "{}", e.message);
+}
+
+#[test]
+fn only_top_level_tomls_are_recipes() {
+    let paths = crate::Paths::new(PathBuf::from("/r"));
+    let list = |dir: &Path| {
+        assert_eq!(dir, Path::new("/r/runtimes"));
+        vec!["bun.toml".to_string(), "php".to_string(), "notes.txt".to_string(), "php.toml".to_string()]
+    };
+    let text = bun();
+    let read = |p: &Path| -> Option<Result<String, yard_proto::YardError>> {
+        match p.file_name().and_then(|n| n.to_str()) {
+            Some("bun.toml") => Some(Ok(text.clone())),
+            Some("php.toml") => Some(Ok(text.replace("key = \"bun\"", "key = \"php\""))),
+            other => panic!("read {other:?}"),
+        }
+    };
+    let got = user::read(&paths, &list, &read, &LoadOptions::default());
+    assert_eq!(got.len(), 2);
+    assert_eq!(got[0].as_ref().unwrap().key, "bun");
+    assert!(got[1].as_ref().unwrap_err().message.contains("reserved"));
+}
