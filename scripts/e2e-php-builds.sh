@@ -51,6 +51,8 @@ for s in $zts $own; do
 done
 zts_conf_existed=no
 [[ -e $brew_prefix/etc/php/8.4-zts ]] && zts_conf_existed=yes
+runtimes_existed=no
+[[ -e $data/runtimes ]] && runtimes_existed=yes
 work="$(mktemp -d "${TMPDIR:-/tmp}/yard-e2e-XXXXXX")"
 herd_before="$(sum "$herd_resolver")"
 for f in yard.toml sites.toml; do
@@ -67,6 +69,7 @@ cleanup() {
   done
   rm -f "$builds/8.4-e2e.toml"
   rmdir "$builds" 2>/dev/null || true
+  if [[ $runtimes_existed == no ]]; then rmdir "$data/runtimes" 2>/dev/null || true; fi
   if [[ -e $brew_prefix/opt/php@8.4-zts ]]; then "$yard" php uninstall 8.4-zts >/dev/null 2>&1 || true; fi
   for f in yard.toml sites.toml; do
     if [[ -f $work/$f.bak ]] && ! cmp -s "$work/$f.bak" "$data/$f"; then cp -p "$work/$f.bak" "$data/$f"; fi
@@ -81,7 +84,7 @@ trap 'cleanup; rm -rf "$work"' EXIT
 # 2. Two projects, each a page printing what its PHP is.
 for s in $zts $own; do
   mkdir -p "$work/$s"
-  printf '<?php echo PHP_VERSION, " zts=", PHP_ZTS;\n' >"$work/$s/index.php"
+  printf '<?php echo PHP_VERSION, " zts=", (int) PHP_ZTS;\n' >"$work/$s/index.php"
 done
 
 # 3. brew's thread-safe 8.4, its own pool.

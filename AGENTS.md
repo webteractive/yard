@@ -244,7 +244,11 @@ from M6, `Yard.app` (Rust, GPUI) are pure JSON-RPC clients of the daemon.
   asks brew for a PHP keg), yardd checks path builds at reconcile step 0b into
   `state/php-builds.json`, doctor has `php-build:` and `php-formula-gone:`, a non-plain build's
   extensions come from pecl, and Yard.app offers Install variant…. The spec's §22 lists what the
-  build decided. `scripts/e2e-php-builds.sh` has not run yet (it installs from brew).
+  build decided. On 2026-11-21 the Mac mini passed `scripts/e2e-php-builds.sh` against yardd built
+  from 3890b9e (maintainer approved the run); its first pass found the script's page printing
+  `PHP_ZTS`, a bool that echoes nothing when false, so it now prints `(int) PHP_ZTS`, and its
+  cleanup now removes the `~/.yard/runtimes` it created. `checklist.sh` (77/77) and
+  `checklist-installs.sh` (14/14) passed on the same build.
 - Explicit defaults (maintainer, 2026-11-19: "I want yard to be explicit on what it runs"): a
   runtime's default is an exact version written in `yard.toml` (`default_php = "8.4"`,
   `default_node = "22.23.5"`, `[runtimes.composer] default = "2.11.2"`), filled in by yardd at the
