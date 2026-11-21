@@ -222,6 +222,11 @@ impl Paths {
         self.runtimes_dir().join("php")
     }
 
+    /// The `bin/` links reconcile made for recipe runtimes' shims (runtimes spec §5.3, §15).
+    pub fn shims_state(&self) -> PathBuf {
+        self.root.join("state/shims.json")
+    }
+
     /// What yardd found checking each path build's prefix, for the shims to read.
     pub fn php_builds_state(&self) -> PathBuf {
         self.root.join("state/php-builds.json")

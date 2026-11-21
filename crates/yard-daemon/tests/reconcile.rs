@@ -884,3 +884,79 @@ fn free_ports_are_never_ones_the_os_gives_connections() {
         assert!(port < first, "{port} is in the ephemeral range from {first}");
     }
 }
+
+/// A reconciler whose shim is a file in its temp dir, and that file.
+async fn env_with_shim() -> (Env, std::path::PathBuf) {
+    let fx = Fixture::new();
+    let resolver = tempfile::tempdir().unwrap();
+    let helper = spawn_helper(&fx, resolver.path(), &[]).await;
+    let mut e = env_with(fx, resolver, helper);
+    let shim = e.projects.path().join("yard-shim");
+    std::fs::write(&shim, "").unwrap();
+    e.rec = e.rec.with_shim(Some(shim.clone()));
+    (e, shim)
+}
+
+const BUN: &str = "schema = 1\nkey = \"bun\"\nname = \"Bun\"\n\n[shims.bun]\nexec = [\"{home}/bin/bun\"]\n\n\
+                   [shims.bunx]\nexec = [\"{home}/bin/bun\", \"x\"]\n\n[versions.\"1.2\"]\npath = \"/opt/bun\"\n";
+
+fn put_bun(paths: &yard_core::Paths) {
+    std::fs::create_dir_all(paths.runtimes_dir()).unwrap();
+    std::fs::write(paths.runtimes_dir().join("bun.toml"), BUN).unwrap();
+}
+
+#[tokio::test]
+async fn a_recipes_shims_are_linked_and_recorded() {
+    let (e, shim) = env_with_shim().await;
+    put_bun(&e.fx.paths);
+    e.rec.reconcile().await.unwrap();
+    let bin = e.fx.paths.bin_dir();
+    for name in ["bun", "bunx", "php", "node"] {
+        assert_eq!(std::fs::read_link(bin.join(name)).unwrap(), shim, "{name}");
+    }
+    let record = std::fs::read_to_string(e.fx.paths.shims_state()).unwrap();
+    let record: serde_json::Value = serde_json::from_str(&record).unwrap();
+    assert_eq!(record, serde_json::json!({"links": ["bun", "bunx"]}));
+    e.sup.shutdown().await;
+}
+
+#[tokio::test]
+async fn removing_the_recipe_removes_only_its_links() {
+    let (e, shim) = env_with_shim().await;
+    put_bun(&e.fx.paths);
+    e.rec.reconcile().await.unwrap();
+    std::fs::remove_file(e.fx.paths.runtimes_dir().join("bun.toml")).unwrap();
+    e.rec.reconcile().await.unwrap();
+    let bin = e.fx.paths.bin_dir();
+    assert!(bin.join("bun").symlink_metadata().is_err());
+    assert!(bin.join("bunx").symlink_metadata().is_err());
+    assert_eq!(std::fs::read_link(bin.join("php")).unwrap(), shim);
+    let record = std::fs::read_to_string(e.fx.paths.shims_state()).unwrap();
+    assert_eq!(serde_json::from_str::<serde_json::Value>(&record).unwrap(), serde_json::json!({"links": []}));
+    e.sup.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_users_own_file_in_bin_is_left_alone() {
+    let (e, _) = env_with_shim().await;
+    let bin = e.fx.paths.bin_dir();
+    std::fs::create_dir_all(&bin).unwrap();
+    std::fs::write(bin.join("bun"), "#!/bin/sh\nmine\n").unwrap();
+    put_bun(&e.fx.paths);
+    let report = e.rec.reconcile().await.unwrap();
+    assert_eq!(std::fs::read_to_string(bin.join("bun")).unwrap(), "#!/bin/sh\nmine\n");
+    assert!(
+        report.warnings.iter().any(|w| w.contains("bun") && w.contains("not Yard's")),
+        "{:?}",
+        report.warnings
+    );
+    let record = std::fs::read_to_string(e.fx.paths.shims_state()).unwrap();
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&record).unwrap(),
+        serde_json::json!({"links": ["bunx"]})
+    );
+    std::fs::remove_file(e.fx.paths.runtimes_dir().join("bun.toml")).unwrap();
+    e.rec.reconcile().await.unwrap();
+    assert_eq!(std::fs::read_to_string(bin.join("bun")).unwrap(), "#!/bin/sh\nmine\n", "never removed");
+    e.sup.shutdown().await;
+}

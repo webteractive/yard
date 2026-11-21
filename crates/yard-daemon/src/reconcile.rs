@@ -724,7 +724,8 @@ impl Reconciler {
         }
         report.hand_edited = plan.hand_edited.clone();
         if let Some(shim) = &self.shim {
-            report.warnings.extend(link_shims(&paths.bin_dir(), shim));
+            let wanted: BTreeSet<String> = runtimes.iter().flat_map(|r| r.shims()).collect();
+            report.warnings.extend(link_shims(&paths.bin_dir(), shim, &wanted, &paths.shims_state()));
         }
 
         // 7. Test nginx. Only a failed test rolls back; an nginx that cannot run is a warning.
@@ -1265,9 +1266,26 @@ fn files_in(dir: &Path) -> Vec<PathBuf> {
     files
 }
 
-/// Keeps each `bin/<shim>` a symlink to `shim`. A link to another `yard-shim` (an older
-/// build) is Yard's and is moved; anything else there is the user's and stays.
-fn link_shims(bin: &Path, shim: &Path) -> Vec<String> {
+/// The `bin/` names reconcile linked for recipe runtimes, as `state/shims.json` records them;
+/// a record that cannot be read is empty, so nothing is removed on a guess.
+fn recorded_links(state_file: &Path) -> BTreeSet<String> {
+    #[derive(serde::Deserialize)]
+    struct Record {
+        links: Vec<String>,
+    }
+    std::fs::read_to_string(state_file)
+        .ok()
+        .and_then(|t| serde_json::from_str::<Record>(&t).ok())
+        .map(|r| r.links.into_iter().collect())
+        .unwrap_or_default()
+}
+
+/// Keeps each `bin/<shim>` a symlink to `shim`: the carried names and every name in `wanted`
+/// (the loaded runtimes' shims, runtimes spec §5.3). A link to another `yard-shim` (an older
+/// build) is Yard's and is moved; anything else there is the user's and stays, reported. The
+/// recipe names it links are recorded in `state_file`; a recorded name no runtime wants any
+/// more is removed while it is still a link to a `yard-shim`, and dropped from the record.
+fn link_shims(bin: &Path, shim: &Path, wanted: &BTreeSet<String>, state_file: &Path) -> Vec<String> {
     if !shim.is_file() {
         return vec![format!(
             "{} is missing, so the shims in {} are not linked",
@@ -1279,10 +1297,13 @@ fn link_shims(bin: &Path, shim: &Path) -> Vec<String> {
         return vec![format!("cannot create {}: {e}", bin.display())];
     }
     let mut warnings = vec![];
-    for name in SHIMS {
+    let carried: BTreeSet<&str> = SHIMS.iter().copied().collect();
+    let names: BTreeSet<&str> = carried.iter().copied().chain(wanted.iter().map(String::as_str)).collect();
+    let mut linked = BTreeSet::new();
+    for name in names {
         let link = bin.join(name);
         let ours = match std::fs::read_link(&link) {
-            Ok(target) if target == shim => continue,
+            Ok(target) if target == shim => true,
             Ok(target) => target.file_name().is_some_and(|n| n == "yard-shim"),
             Err(_) => link.symlink_metadata().is_err(),
         };
@@ -1290,10 +1311,30 @@ fn link_shims(bin: &Path, shim: &Path) -> Vec<String> {
             warnings.push(format!("{} is not Yard's shim; left it alone", link.display()));
             continue;
         }
-        let _ = std::fs::remove_file(&link);
-        if let Err(e) = std::os::unix::fs::symlink(shim, &link) {
-            warnings.push(format!("cannot link {}: {e}", link.display()));
+        if std::fs::read_link(&link).ok().as_deref() != Some(shim) {
+            let _ = std::fs::remove_file(&link);
+            if let Err(e) = std::os::unix::fs::symlink(shim, &link) {
+                warnings.push(format!("cannot link {}: {e}", link.display()));
+                continue;
+            }
         }
+        if !carried.contains(name) {
+            linked.insert(name.to_string());
+        }
+    }
+    for gone in
+        recorded_links(state_file).iter().filter(|n| !carried.contains(n.as_str()) && !wanted.contains(*n))
+    {
+        let link = bin.join(gone);
+        if std::fs::read_link(&link).is_ok_and(|t| t.file_name().is_some_and(|n| n == "yard-shim")) {
+            let _ = std::fs::remove_file(&link);
+        }
+    }
+    let record = serde_json::json!({ "links": linked.iter().collect::<Vec<_>>() }).to_string() + "\n";
+    if std::fs::read_to_string(state_file).ok().as_deref() != Some(record.as_str())
+        && let Err(e) = yard_core::generated::write_atomic(state_file, &record)
+    {
+        warnings.push(format!("could not write {}: {e}", state_file.display()));
     }
     warnings
 }
