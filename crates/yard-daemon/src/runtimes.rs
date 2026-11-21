@@ -275,6 +275,9 @@ pub async fn install(
     spec: VersionSpec,
     opts: &LoadOptions,
 ) -> Result<RuntimeVersion, YardError> {
+    if let Some(v) = install_path(job, recipe, &spec)? {
+        return Ok(v);
+    }
     let have = versions(paths, recipe);
     if spec.is_exact() && have.iter().any(|v| v.prefix_matches(&spec)) {
         job.line(format!("{} {spec} is installed", recipe.name));
@@ -293,6 +296,17 @@ pub async fn install(
     let root = paths.install_root(&recipe.key, &version.to_string());
     let result = async {
         let unpacked = fetch(job, &stage, &url, &sha256, *strip, file.as_deref(), opts).await?;
+        // A bare download that no shim runs directly (Composer's phar, run by PHP) is data, not
+        // a program: it is sealed without its execute bit.
+        if let Some(name) = file.as_deref() {
+            let direct = format!("{{home}}/{name}");
+            if !recipe.shims.values().any(|s| s.exec.first() == Some(&direct)) {
+                use std::os::unix::fs::PermissionsExt;
+                let program = unpacked.join(name);
+                std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o644))
+                    .map_err(|e| io("change the mode of", &program, e))?;
+            }
+        }
         let record = InstallRecord {
             version: version.clone(),
             url: url.clone(),
@@ -320,8 +334,37 @@ pub async fn install(
     Ok(version)
 }
 
-/// Makes an install read-only (files 0444, directories 0555): Composer's self-update refuses
-/// a phar it cannot write, so nothing replaces the file Yard checked.
+/// A `path` version, when the newest version the recipe lists that meets `spec` is one: it is
+/// the user's, so the install checks it is there and allowed and installs nothing (runtimes
+/// spec §6). `None` when `spec` names a download.
+fn install_path(
+    job: &JobCtx,
+    recipe: &RuntimeRecipe,
+    spec: &VersionSpec,
+) -> Result<Option<RuntimeVersion>, YardError> {
+    let newest = recipe.versions.iter().filter(|(v, _)| v.prefix_matches(spec)).max_by(|a, b| a.0.cmp(b.0));
+    let Some((v, VersionEntry::Path(path))) = newest else { return Ok(None) };
+    let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
+    yard_core::runtimes::select::runtime_path_allowed(path, &home)?;
+    let real = std::fs::canonicalize(path).map_err(|_| {
+        let file = match &recipe.origin {
+            yard_core::runtimes::Origin::User(f) => f.display().to_string(),
+            yard_core::runtimes::Origin::Carried => format!("{}.toml", recipe.key),
+        };
+        YardError::new(
+            ErrorCode::InvalidArgument,
+            format!("{} {v} is {}, which does not exist", recipe.name, path.display()),
+        )
+        .with_hint(format!("install it there, or edit {file}"))
+    })?;
+    yard_core::runtimes::select::runtime_path_allowed(&real, &home)?;
+    job.line(format!("{} {v} is {}; Yard installs nothing for it", recipe.name, path.display()));
+    Ok(Some(v.clone()))
+}
+
+/// Makes an install read-only: files 0444, or 0555 when they were executable, so a downloaded
+/// program still runs, and directories 0555. Composer's self-update refuses a phar it cannot
+/// write, so nothing replaces the file Yard checked.
 fn seal(dir: &Path) -> Result<(), YardError> {
     set_modes(dir, 0o444, 0o555)
 }
@@ -349,7 +392,9 @@ fn set_modes(dir: &Path, files: u32, dirs: u32) -> Result<(), YardError> {
         if kind.is_dir() {
             set_modes(&path, files, dirs)?;
         } else {
-            set(&path, files)?;
+            use std::os::unix::fs::PermissionsExt;
+            let executable = entry.metadata().is_ok_and(|m| m.permissions().mode() & 0o111 != 0);
+            set(&path, if executable { files | 0o111 } else { files })?;
         }
     }
     set(dir, dirs)

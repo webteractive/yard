@@ -980,3 +980,122 @@ async fn a_broken_composer_recipe_leaves_composer_working() {
     c.call("runtime.list", json!({"key": "composer"})).await.unwrap();
     d.shutdown().await.unwrap();
 }
+
+// Installing a user recipe's versions (runtimes spec §6, plan 3 Task 4).
+
+fn user_recipe(f: &Fixture, key: &str, text: &str) -> RuntimeRecipe {
+    let file = f.paths.runtimes_dir().join(format!("{key}.toml"));
+    parse_runtime_recipe(text, &file, Origin::User(file.clone()), &OPTS).unwrap()
+}
+
+fn mode(p: &Path) -> u32 {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::metadata(p).unwrap().permissions().mode() & 0o777
+}
+
+#[tokio::test]
+async fn a_downloaded_program_runs_after_it_is_sealed() {
+    let f = fixture();
+    // An archive holding bin/tool (executable) and a README (not), and a bare program.
+    let src = f.dir.path().join("src/tool-1.0.0");
+    std::fs::create_dir_all(src.join("bin")).unwrap();
+    std::fs::write(src.join("bin/tool"), "#!/bin/sh\necho tool\n").unwrap();
+    std::fs::write(src.join("README"), "read me\n").unwrap();
+    std::process::Command::new("/bin/chmod").arg("0755").arg(src.join("bin/tool")).status().unwrap();
+    let tar = f.dir.path().join("tool-1.0.0.tar.gz");
+    let ok = std::process::Command::new("/usr/bin/tar")
+        .args(["-czf"])
+        .arg(&tar)
+        .arg("-C")
+        .arg(f.dir.path().join("src"))
+        .arg("tool-1.0.0")
+        .status()
+        .unwrap();
+    assert!(ok.success());
+    let tar_hash = yard_core::install::sha256_hex(&std::fs::read(&tar).unwrap());
+    let bare = f.dir.path().join("jq-1.7.1");
+    std::fs::write(&bare, "#!/bin/sh\necho jq\n").unwrap();
+    let bare_hash = yard_core::install::sha256_hex(&std::fs::read(&bare).unwrap());
+
+    let archived = format!(
+        "schema = 1\nkey = \"tool\"\nname = \"Tool\"\n\n[shims.tool]\nexec = [\"{{home}}/bin/tool\"]\n\n[source]\nkind = \"download\"\n\
+         url = \"file://{}/tool-{{version}}.tar.gz\"\nstrip = 1\n\n[versions.\"1.0.0\"]\nsha256 = \"{tar_hash}\"\n",
+        f.dir.path().display()
+    );
+    let r = user_recipe(&f, "tool", &archived);
+    let (lines, error) = install(&f, &r, "1.0.0").await;
+    assert_eq!(error, None, "{lines:?}");
+    let root = f.paths.install_root("tool", "1.0.0");
+    assert_eq!(mode(&root.join("bin/tool")), 0o555, "the program stays runnable");
+    assert_eq!(mode(&root.join("README")), 0o444);
+    assert_eq!(mode(&root.join("bin")), 0o555);
+    assert!(std::process::Command::new(root.join("bin/tool")).status().unwrap().success());
+
+    let single = format!(
+        "schema = 1\nkey = \"jq\"\nname = \"jq\"\n\n[shims.jq]\nexec = [\"{{home}}/jq\"]\n\n[source]\nkind = \"download\"\n\
+         url = \"file://{}/jq-{{version}}\"\nfile = \"jq\"\n\n[versions.\"1.7.1\"]\nsha256 = \"{bare_hash}\"\n",
+        f.dir.path().display()
+    );
+    let r = user_recipe(&f, "jq", &single);
+    let (lines, error) = install(&f, &r, "1.7.1").await;
+    assert_eq!(error, None, "{lines:?}");
+    let jq = f.paths.install_root("jq", "1.7.1").join("jq");
+    assert_eq!(mode(&jq), 0o555);
+    assert!(std::process::Command::new(&jq).status().unwrap().success());
+}
+
+fn py_recipe(f: &Fixture, path: &Path) -> RuntimeRecipe {
+    let text = format!(
+        "schema = 1\nkey = \"py\"\nname = \"Python\"\n\n[shims.py]\nexec = [\"{{home}}/bin/python3\"]\n\n\
+         [versions.\"3.9\"]\npath = \"{}\"\n",
+        path.display()
+    );
+    user_recipe(f, "py", &text)
+}
+
+#[tokio::test]
+async fn a_path_version_installs_nothing() {
+    let f = fixture();
+    let prefix = f.dir.path().join("python");
+    std::fs::create_dir_all(prefix.join("bin")).unwrap();
+    let r = py_recipe(&f, &prefix);
+    let (lines, error) = install(&f, &r, "3.9").await;
+    assert_eq!(error, None, "{lines:?}");
+    assert_eq!(
+        lines.last().map(String::as_str),
+        Some(format!("Python 3.9 is {}; Yard installs nothing for it", prefix.display()).as_str()),
+        "{lines:?}"
+    );
+    assert!(!f.paths.installs_dir().join("py").exists());
+    let got: Vec<String> = runtimes::versions(&f.paths, &r).iter().map(ToString::to_string).collect();
+    assert_eq!(got, ["3.9"]);
+
+    let missing = py_recipe(&f, &f.dir.path().join("nowhere"));
+    let (_, error) = install(&f, &missing, "3.9").await;
+    let error = error.unwrap();
+    assert_eq!(error.code, ErrorCode::InvalidArgument, "{error:?}");
+    assert!(error.message.contains("does not exist"), "{error:?}");
+}
+
+#[tokio::test]
+async fn a_path_version_under_another_manager_is_refused() {
+    let f = fixture();
+    let home = PathBuf::from(std::env::var_os("HOME").unwrap());
+    let r = py_recipe(&f, &home.join(".asdf/installs/yard-test-never-made"));
+    let (_, error) = install(&f, &r, "3.9").await;
+    assert_eq!(error.unwrap().code, ErrorCode::PathNotAllowed);
+}
+
+#[tokio::test]
+async fn uninstalling_a_path_version_is_refused() {
+    let f = fixture();
+    let prefix = f.dir.path().join("python");
+    std::fs::create_dir_all(&prefix).unwrap();
+    let r = py_recipe(&f, &prefix);
+    let (paths, rr) = (f.paths.clone(), r.clone());
+    let v = "3.9".parse().unwrap();
+    let (_, error) = job(move |ctx| async move { runtimes::uninstall(&ctx, &paths, &rr, &v).await }).await;
+    let error = error.unwrap();
+    assert_eq!(error.code, ErrorCode::InvalidArgument, "{error:?}");
+    assert!(prefix.exists());
+}
