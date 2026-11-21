@@ -869,3 +869,114 @@ async fn moving_default_php_below_7_2_5_reports_the_pins_it_causes() {
     assert!(written[0].starts_with("wrote [runtimes] composer = \"2.2.32\" for site shop"), "{set}");
     d.shutdown().await.unwrap();
 }
+
+// User runtime recipes, loaded and watched by yardd (runtimes spec §5.3, plan 3 Task 3).
+
+/// A user recipe `e2e` whose one version is a `file://` download (never fetched here).
+fn e2e_recipe(name: &str) -> String {
+    format!(
+        "schema = 1\nkey = \"e2e\"\nname = \"{name}\"\n\n[shims.e2e]\nexec = [\"{{home}}/bin/e2e\"]\n\n\
+         [source]\nkind = \"download\"\nurl = \"file:///nowhere/e2e-{{version}}\"\nfile = \"e2e\"\n\n\
+         [versions.\"1.0.0\"]\nsha256 = \"{}\"\n",
+        "a".repeat(64)
+    )
+}
+
+fn put_runtime_recipe(paths: &Paths, key: &str, text: &str) {
+    std::fs::create_dir_all(paths.runtimes_dir()).unwrap();
+    std::fs::write(paths.runtimes_dir().join(format!("{key}.toml")), text).unwrap();
+}
+
+/// Polls `runtimes.list` until `check` holds, for up to 10 s.
+async fn runtimes_until(c: &mut Client, check: impl Fn(&Value) -> bool) -> Value {
+    let mut last = Value::Null;
+    for _ in 0..200 {
+        last = c.call("runtimes.list", Value::Null).await.unwrap();
+        if check(&last) {
+            return last;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    panic!("runtimes.list never matched: {last}");
+}
+
+fn row<'a>(list: &'a Value, key: &str) -> Option<&'a Value> {
+    list["runtimes"].as_array()?.iter().find(|r| r["key"] == key)
+}
+
+#[tokio::test]
+async fn a_recipe_dropped_in_is_listed_without_a_restart() {
+    let d = prepared("").await.start().await;
+    let mut c = d.client().await;
+    c.call("subscribe", json!({"topics": ["state"]})).await.unwrap();
+    put_runtime_recipe(&d.fx.paths, "e2e", &e2e_recipe("E2E"));
+    let list = runtimes_until(&mut c, |l| row(l, "e2e").is_some()).await;
+    let e2e = row(&list, "e2e").unwrap();
+    assert_eq!(e2e["origin"], "user", "{e2e}");
+    assert_eq!(e2e["kind"], "recipe", "{e2e}");
+    assert_eq!(e2e["listed"], json!(["1.0.0"]), "{e2e}");
+    assert_eq!(row(&list, "php").unwrap()["kind"], "php");
+    let event = c.event_where(std::time::Duration::from_secs(10), |e| e["type"] == "runtimes_changed").await;
+    assert!(event.is_some(), "runtimes_changed after the new recipe");
+    d.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn a_broken_recipe_is_reported_and_keeps_its_last_good_version() {
+    let d = prepared("").await;
+    put_runtime_recipe(&d.fx.paths, "e2e", &e2e_recipe("E2E"));
+    let d = d.start().await;
+    let mut c = d.client().await;
+    runtimes_until(&mut c, |l| row(l, "e2e").is_some()).await;
+    put_runtime_recipe(&d.fx.paths, "e2e", "schema = 1\nkey = \"e2e\"\nname = \n");
+    let mut status = Value::Null;
+    for _ in 0..200 {
+        status = c.call("status", Value::Null).await.unwrap();
+        if status["runtime_errors"].as_array().is_some_and(|a| !a.is_empty()) {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    let message = status["runtime_errors"][0]["message"].as_str().unwrap_or_default().to_string();
+    assert!(message.contains("e2e.toml:3:"), "{status}");
+    assert!(message.ends_with("(the e2e runtime runs on its last good version)"), "{message}");
+    let list = c.call("runtimes.list", Value::Null).await.unwrap();
+    assert_eq!(row(&list, "e2e").unwrap()["name"], "E2E", "{list}");
+    assert_eq!(list["errors"][0]["message"], message, "{list}");
+    d.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn a_removed_recipe_leaves_its_pins_unknown() {
+    let d = prepared("").await;
+    put_runtime_recipe(&d.fx.paths, "e2e", &e2e_recipe("E2E"));
+    let dir = d.project("shop");
+    write(&dir, "index.php", "<?php echo 'ok';\n");
+    write(&dir, ".yard", "[runtimes]\ne2e = \"1.0\"\n");
+    let d = d.start().await;
+    let mut c = d.client().await;
+    runtimes_until(&mut c, |l| row(l, "e2e").is_some()).await;
+    std::fs::remove_file(d.fx.paths.runtimes_dir().join("e2e.toml")).unwrap();
+    runtimes_until(&mut c, |l| row(l, "e2e").is_none()).await;
+    let s = site(&mut c, "shop").await;
+    let e2e = s["runtimes"].as_array().and_then(|r| r.iter().find(|r| r["key"] == "e2e")).cloned();
+    let e2e = e2e.unwrap_or_else(|| panic!("{s}"));
+    assert_eq!(e2e["error"]["code"], "RUNTIME_UNKNOWN", "{e2e}");
+    assert_eq!(e2e["error"]["hint"], "add ~/.yard/runtimes/e2e.toml", "{e2e}");
+    assert!(s["needs"].as_array().is_none_or(|n| n.is_empty()), "no setup page: {s}");
+    d.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn a_broken_composer_recipe_leaves_composer_working() {
+    let d = prepared("").await;
+    put_runtime_recipe(&d.fx.paths, "composer", "schema = 1\nkey = \"composer\"\n");
+    let d = d.start().await;
+    let mut c = d.client().await;
+    let list = c.call("runtimes.list", Value::Null).await.unwrap();
+    let composer = row(&list, "composer").unwrap();
+    assert_eq!(composer["origin"], "carried", "{list}");
+    assert!(list["errors"][0]["message"].as_str().unwrap().contains("composer.toml"), "{list}");
+    c.call("runtime.list", json!({"key": "composer"})).await.unwrap();
+    d.shutdown().await.unwrap();
+}

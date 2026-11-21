@@ -87,6 +87,8 @@ struct View {
     emailulator: Option<Probe>,
     /// The engines: the snapshot's, or with no daemon the built-ins and carried recipes.
     engines: std::sync::Arc<yard_core::services::Engines>,
+    /// The runtimes: the snapshot's, or with no daemon the carried and user recipes read now.
+    runtimes: std::sync::Arc<yard_core::runtimes::Runtimes>,
     /// What yardd's defaults check wrote since it started; empty without yardd.
     defaults_written: Vec<crate::defaults::Written>,
 }
@@ -106,6 +108,7 @@ impl View {
             hashes: Ok(state.hashes.clone()),
             emailulator: snap.emailulator.clone(),
             engines: snap.engines.clone(),
+            runtimes: snap.runtimes.clone(),
             defaults_written: state.defaults_written.clone(),
         })
     }
@@ -132,6 +135,7 @@ impl View {
             _ => None,
         };
         let engines = std::sync::Arc::new(crate::engines::load_once(paths, &Default::default()));
+        let runtimes = std::sync::Arc::new(crate::runtimes::load_once(paths, &Default::default()));
         let mut projects = Projects::new();
         let sites = match (&yard, &sites_cfg, &registry, &tld) {
             (Ok(y), Ok(s), Ok(r), Some(tld)) => {
@@ -165,6 +169,7 @@ impl View {
             hashes: Hashes::load(&paths.hashes()),
             emailulator,
             engines,
+            runtimes,
             defaults_written: vec![],
         }
     }
@@ -284,6 +289,7 @@ pub async fn run(input: DoctorInput<'_>) -> DoctorReport {
     let secured = view.sites.as_ref().is_some_and(|(_, sites)| sites.iter().any(|s| s.secure));
     checks.push(ca(paths, secured, input.security).await);
     checks.extend(php_ca(paths, &installed_php));
+    checks.extend(runtime_recipe_checks(&view.runtimes));
 
     if let Some((_, sites)) = &view.sites {
         checks.extend(sites.iter().filter_map(|site| php_constraint(site, &installed_php)));
@@ -292,7 +298,7 @@ pub async fn run(input: DoctorInput<'_>) -> DoctorReport {
         }
         checks.extend(managed_checks(paths, sites));
         let mut sites = sites.clone();
-        let registry = crate::runtimes::registry();
+        let registry = view.runtimes.clone();
         crate::runtimes::fill_sites(&mut sites, paths, &registry, brew);
         let on_brew = on_brew_composer(&sites, paths, brew, &registry);
         let pins = pin_checks(paths, brew, &registry, view.yard.as_ref());
@@ -741,6 +747,26 @@ fn not_exact_checks(
 /// `<key>-insecure:<version>` for each installed version a recipe's `[[insecure]]` range covers:
 /// one installed before its advisory keeps running, since refusing it would stop every project
 /// on it, so doctor names it and the way off it (runtimes spec §21).
+/// `runtime:<key>` (runtimes spec §5.3, §14): a recipe file in `~/.yard/runtimes` that did not
+/// load fails, naming its file and line; one whose runtime runs on its last good version, or on
+/// the carried recipe it shadowed, warns.
+fn runtime_recipe_checks(runtimes: &yard_core::runtimes::Runtimes) -> Vec<Check> {
+    let mut checks = vec![];
+    for e in runtimes.errors() {
+        let key = e.file.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+        let y = e.to_yard_error();
+        checks.push(fail(&format!("runtime:{key}"), y.message, y.hint.unwrap_or_default()));
+    }
+    for rt in runtimes.iter() {
+        if let Some(e) = runtimes.stale(rt.key()) {
+            let y = e.to_yard_error();
+            let message = format!("{} (the {} runtime runs on its last good version)", y.message, rt.key());
+            checks.push(warn(&format!("runtime:{}", rt.key()), message, y.hint.unwrap_or_default()));
+        }
+    }
+    checks
+}
+
 fn insecure_checks(paths: &Paths, runtimes: &yard_core::runtimes::Runtimes) -> Vec<Check> {
     let mut checks = vec![];
     for rt in runtimes.iter() {
@@ -842,7 +868,7 @@ fn runtime_checks(
 /// the sites (`on_brew`) it runs for.
 fn composer_brew(paths: &Paths, brew: &Brew, on_brew: &[String]) -> Option<Check> {
     if crate::runtimes::brew_composer(brew).is_none()
-        || crate::runtimes::registry()
+        || yard_core::runtimes::Runtimes::carried()
             .get("composer")
             .is_some_and(|rt| !crate::runtimes::installed(paths, rt.recipe()).is_empty())
     {

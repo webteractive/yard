@@ -14,7 +14,7 @@ use yard_core::config::{TomlFile, load_sites, load_yard};
 use yard_core::runtimes::recipe::{RuntimeRecipe, SourceDef};
 use yard_core::runtimes::select::index_version;
 use yard_core::runtimes::version::{RuntimeVersion, VersionSpec, pick};
-use yard_core::runtimes::{Origin, Runtime, RuntimeKind};
+use yard_core::runtimes::{Origin, Runtime, RuntimeKind, Runtimes};
 use yard_proto::methods::{
     IsolateParams, NodeInstallParams, NodeListParams, NodeSpecParams, NodeUseParams, NodeVersionParams,
     PhpListParams, PhpParams, RuntimeInstallParams, RuntimeKeyParams, RuntimeSiteParams, RuntimeSpecParams,
@@ -25,8 +25,18 @@ use yard_proto::{
     SiteInfo, YardError,
 };
 
-fn runtime(ctx: &Context, key: &str) -> Result<Arc<dyn Runtime>, YardError> {
-    ctx.runtimes
+/// The runtimes yardd runs with: the last reconcile's (runtimes spec §5.3), or before the
+/// first one the recipes read now.
+pub(crate) async fn registry(ctx: &Context) -> Arc<Runtimes> {
+    match ctx.reconciler.snapshot().await {
+        Some(snap) => snap.runtimes.clone(),
+        None => Arc::new(crate::runtimes::load_once(&ctx.paths, &ctx.recipe_options)),
+    }
+}
+
+async fn runtime(ctx: &Context, key: &str) -> Result<Arc<dyn Runtime>, YardError> {
+    registry(ctx)
+        .await
         .get(key)
         .cloned()
         .ok_or_else(|| YardError { hint: Some("yard runtimes lists them".into()), ..unknown(key) })
@@ -38,14 +48,18 @@ fn spec_arg(spec: &str, key: &str) -> Result<VersionSpec, YardError> {
     })
 }
 
-fn versions(ctx: &Context, key: &str) -> Vec<RuntimeVersion> {
-    ctx.runtimes.get(key).map(|rt| crate::runtimes::versions(&ctx.paths, rt.recipe())).unwrap_or_default()
+async fn versions(ctx: &Context, key: &str) -> Vec<RuntimeVersion> {
+    registry(ctx)
+        .await
+        .get(key)
+        .map(|rt| crate::runtimes::versions(&ctx.paths, rt.recipe()))
+        .unwrap_or_default()
 }
 
 pub(super) async fn list_all(ctx: &Context) -> Result<RuntimesList, YardError> {
     let (yard, _) = load_yard(&ctx.paths)?;
-    let runtimes = ctx
-        .runtimes
+    let registry = registry(ctx).await;
+    let runtimes = registry
         .iter()
         .map(|rt| {
             let (installed, default) = match rt.kind() {
@@ -61,7 +75,10 @@ pub(super) async fn list_all(ctx: &Context) -> Result<RuntimesList, YardError> {
                     yard.default_node.as_ref().map(ToString::to_string),
                 ),
                 RuntimeKind::Recipe => (
-                    versions(ctx, rt.key()).iter().map(ToString::to_string).collect(),
+                    crate::runtimes::versions(&ctx.paths, rt.recipe())
+                        .iter()
+                        .map(ToString::to_string)
+                        .collect(),
                     yard.runtime_defaults.get(rt.key()).map(ToString::to_string),
                 ),
             };
@@ -77,14 +94,23 @@ pub(super) async fn list_all(ctx: &Context) -> Result<RuntimesList, YardError> {
                 shims: rt.shims(),
                 installed,
                 default,
+                kind: Some(
+                    match rt.kind() {
+                        RuntimeKind::Php => "php",
+                        RuntimeKind::Node => "node",
+                        RuntimeKind::Recipe => "recipe",
+                    }
+                    .to_string(),
+                ),
+                listed: rt.recipe().versions.keys().map(ToString::to_string).collect(),
             }
         })
         .collect();
-    Ok(RuntimesList { runtimes, errors: vec![] })
+    Ok(RuntimesList { runtimes, errors: crate::runtimes::errors(&registry) })
 }
 
 pub(super) async fn list(ctx: &Context, p: RuntimeKeyParams) -> Result<RuntimeList, YardError> {
-    let rt = runtime(ctx, &p.key)?;
+    let rt = runtime(ctx, &p.key).await?;
     match rt.kind() {
         RuntimeKind::Php => {
             let list = php::list(ctx, PhpListParams { available: false }).await?;
@@ -109,11 +135,11 @@ pub(super) async fn list(ctx: &Context, p: RuntimeKeyParams) -> Result<RuntimeLi
         RuntimeKind::Recipe => {
             let (yard, _) = load_yard(&ctx.paths)?;
             let configured = yard.runtime_defaults.get(&p.key);
-            let installed = versions(ctx, &p.key);
+            let installed = versions(ctx, &p.key).await;
             // What a project without a pin runs: the written default.
             let default_version = configured.and_then(|spec| pick(spec, &installed));
             let mut sites = snapshot(ctx).await?.resolution.sites;
-            fill_runtimes(&mut sites, &ctx.paths, &ctx.runtimes, &ctx.brew);
+            fill_runtimes(&mut sites, &ctx.paths, &*registry(ctx).await, &ctx.brew);
             let versions = installed
                 .iter()
                 .rev()
@@ -153,11 +179,12 @@ fn spec_at(ctx: &Context, recipe: &RuntimeRecipe, dir: &Path) -> Result<Option<V
     let (v, _) =
         yard_core::shim::resolve_version(dir, &yard, &sites, &ctx.paths, &crate::node::read_pin, &canonical)?;
     let php = php_full(&ctx.paths, &ctx.brew, &v);
-    Ok(spec_for(recipe, pin, &yard, &versions(ctx, &recipe.key), &php).map(|(spec, _)| spec))
+    Ok(spec_for(recipe, pin, &yard, &crate::runtimes::versions(&ctx.paths, recipe), &php)
+        .map(|(spec, _)| spec))
 }
 
 pub(super) async fn install(ctx: &Context, p: RuntimeInstallParams) -> Result<JobStarted, YardError> {
-    let rt = runtime(ctx, &p.key)?;
+    let rt = runtime(ctx, &p.key).await?;
     match rt.kind() {
         RuntimeKind::Php => {
             let Some(spec) = p.spec else {
@@ -201,7 +228,7 @@ pub(super) async fn install(ctx: &Context, p: RuntimeInstallParams) -> Result<Jo
 /// Refused before any job while the default or a linked site has nothing else to run; the
 /// job checks again when it starts, since it may wait behind another.
 pub(super) async fn uninstall(ctx: &Context, p: RuntimeVersionParams) -> Result<JobStarted, YardError> {
-    let rt = runtime(ctx, &p.key)?;
+    let rt = runtime(ctx, &p.key).await?;
     match rt.kind() {
         RuntimeKind::Php => return php::uninstall(ctx, PhpParams { php: p.version }).await,
         RuntimeKind::Node => return node::uninstall(ctx, NodeVersionParams { version: p.version }).await,
@@ -211,7 +238,7 @@ pub(super) async fn uninstall(ctx: &Context, p: RuntimeVersionParams) -> Result<
     let v: RuntimeVersion = p.version.parse().map_err(|why: String| {
         YardError::new(ErrorCode::InvalidArgument, why).with_hint(format!("yard runtime list {}", p.key))
     })?;
-    if !versions(ctx, &p.key).contains(&v) {
+    if !versions(ctx, &p.key).await.contains(&v) {
         return Err(YardError::new(
             ErrorCode::RuntimeMissing,
             format!("{} {v} is not installed", recipe.name),
@@ -224,9 +251,9 @@ pub(super) async fn uninstall(ctx: &Context, p: RuntimeVersionParams) -> Result<
             let (yard, _) = load_yard(paths)?;
             in_use(paths, &recipe, &v, &sites, yard.runtime_defaults.get(&recipe.key))
         };
-    check(&ctx.paths, &ctx.runtimes, &ctx.brew, snapshot(ctx).await?.resolution.sites)?;
-    let (paths, runtimes, brew, reconciler) =
-        (ctx.paths.clone(), ctx.runtimes.clone(), ctx.brew.clone(), ctx.reconciler.clone());
+    let runtimes = registry(ctx).await;
+    check(&ctx.paths, &runtimes, &ctx.brew, snapshot(ctx).await?.resolution.sites)?;
+    let (paths, brew, reconciler) = (ctx.paths.clone(), ctx.brew.clone(), ctx.reconciler.clone());
     let recipe = rt.recipe().clone();
     Ok(ctx.jobs.start("runtime-uninstall", move |job: JobCtx| async move {
         let mut sites = snapshot_of(&reconciler).await?.resolution.sites;
@@ -249,7 +276,7 @@ pub(super) async fn set_default(ctx: &Context, p: RuntimeSpecParams) -> Result<R
 }
 
 async fn set_default_only(ctx: &Context, p: RuntimeSpecParams) -> Result<RuntimeDefaultSet, YardError> {
-    let rt = runtime(ctx, &p.key)?;
+    let rt = runtime(ctx, &p.key).await?;
     match rt.kind() {
         RuntimeKind::Php => {
             php::set_default(ctx, PhpParams { php: p.spec }).await?;
@@ -264,7 +291,7 @@ async fn set_default_only(ctx: &Context, p: RuntimeSpecParams) -> Result<Runtime
     }
     let recipe = rt.recipe();
     let spec = spec_arg(&p.spec, &p.key)?;
-    let installed = versions(ctx, &p.key);
+    let installed = versions(ctx, &p.key).await;
     // A default is one exact version, never a prefix (explicit-defaults spec §2.4).
     let matching: Vec<String> =
         installed.iter().rev().filter(|v| v.prefix_matches(&spec)).map(ToString::to_string).collect();
@@ -292,7 +319,7 @@ async fn set_default_only(ctx: &Context, p: RuntimeSpecParams) -> Result<Runtime
 }
 
 pub(super) async fn use_spec(ctx: &Context, p: RuntimeUseParams) -> Result<SiteInfo, YardError> {
-    let rt = runtime(ctx, &p.key)?;
+    let rt = runtime(ctx, &p.key).await?;
     match rt.kind() {
         RuntimeKind::Php => {
             return php::isolate(ctx, IsolateParams { site: p.site, php: Some(p.spec) }).await;
@@ -305,7 +332,7 @@ pub(super) async fn use_spec(ctx: &Context, p: RuntimeUseParams) -> Result<SiteI
 }
 
 pub(super) async fn unuse(ctx: &Context, p: RuntimeSiteParams) -> Result<SiteInfo, YardError> {
-    let rt = runtime(ctx, &p.key)?;
+    let rt = runtime(ctx, &p.key).await?;
     match rt.kind() {
         RuntimeKind::Php => return php::isolate(ctx, IsolateParams { site: p.site, php: None }).await,
         RuntimeKind::Node => return node::unuse(ctx, SiteParams { site: p.site }).await,

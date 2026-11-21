@@ -177,7 +177,8 @@ impl Reconciler {
 
     /// How recipes load: `allow_file_urls` lets a `download` name a `file://` URL (tests).
     pub fn with_recipe_options(mut self, opts: yard_core::services::engines::LoadOptions) -> Self {
-        self.state.get_mut().recipes = crate::engines::RecipeLoader::new(opts);
+        self.state.get_mut().recipes = crate::engines::RecipeLoader::new(opts.clone());
+        self.state.get_mut().runtime_recipes = crate::runtimes::RuntimeLoader::new(opts);
         self
     }
 
@@ -312,8 +313,11 @@ impl Reconciler {
     pub async fn installs_changed(&self) -> bool {
         let state = self.state.lock().await;
         let Some(seen) = &state.installs_seen else { return false };
-        crate::defaults::installed_now(&state.paths, &crate::runtimes::registry(), &state.brew, &self.home)
-            != *seen
+        let runtimes = match &state.snapshot {
+            Some(snap) => snap.runtimes.clone(),
+            None => Arc::new(crate::runtimes::load_once(&state.paths, &Default::default())),
+        };
+        crate::defaults::installed_now(&state.paths, &runtimes, &state.brew, &self.home) != *seen
     }
 
     pub async fn php_ca_stale(&self) -> bool {
@@ -402,6 +406,9 @@ impl Reconciler {
         if std::mem::take(&mut state.engines_changed) {
             self.bus.emit(Event::EnginesChanged);
         }
+        if std::mem::take(&mut state.runtimes_changed) {
+            self.bus.emit(Event::RuntimesChanged);
+        }
         result
     }
 
@@ -418,6 +425,12 @@ impl Reconciler {
         state.engines_changed |= engines_changed;
         report.warnings.extend(crate::engines::errors(&engines).into_iter().map(|e| e.message));
         let engines = Arc::new(engines);
+        // The runtimes: the carried recipes and the user's (runtimes spec §5.3), each broken
+        // one's last good version kept.
+        let (runtimes, runtimes_changed) = state.runtime_recipes.load(&state.paths);
+        state.runtimes_changed |= runtimes_changed;
+        report.warnings.extend(crate::runtimes::errors(&runtimes).into_iter().map(|e| e.message));
+        let runtimes = Arc::new(runtimes);
 
         // 0b. Check the PHP builds' prefixes (runtimes spec §10.3), so a path build counts as
         // installed for all that follows. Then write any default that is missing, and the pins
@@ -425,7 +438,6 @@ impl Reconciler {
         // What is installed is recorded first, so a version added while this runs is seen by
         // the next scan.
         crate::php_builds::check(&state.paths, &self.home);
-        let runtimes = crate::runtimes::registry();
         state.installs_seen =
             Some(crate::defaults::installed_now(&state.paths, &runtimes, &state.brew, &self.home));
         let written = crate::defaults::fill(&state.paths, &runtimes, &state.brew);
@@ -951,6 +963,7 @@ impl Reconciler {
             ignored_managed,
             registry,
             engines,
+            runtimes,
             tld,
             resolution,
             left_out,

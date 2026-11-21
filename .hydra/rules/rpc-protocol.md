@@ -69,6 +69,13 @@ triggers:
   from. A committed `.yard` that needs its own Composer pin has a `SiteRuntime.error`
   (`RUNTIME_MISSING`, `data.needs_pin` the version, hint the line to add). `NodeList.default` stays
   a string, `""` while none is written.
+- Protocol 2.17 (user runtime recipes, runtimes spec §5.3, §13): the `runtimes_changed` event
+  (topic `state`) follows `reconciled` when a recipe in `~/.yard/runtimes` was added, edited,
+  broken or removed; `StatusInfo.runtime_errors` and `RuntimesList.errors` carry each recipe that
+  did not load (`RUNTIME_RECIPE_INVALID`, `<file>:<line>: <why>`), a stale one's message ending
+  `(the <key> runtime runs on its last good version)`; `RuntimeSummary.kind` (`php`, `node`,
+  `recipe`) and `RuntimeSummary.listed` (the recipe's `[versions]`) are optional. yardd reads
+  its runtimes from each reconcile's snapshot, never a set fixed at start.
 - Protocol 2.16 (PHP builds, runtimes spec §10, §13): every method that names a PHP takes a
   build name (`8.4`, `8.4-zts`, `8.4-<label>`), which an older yardd refuses as an unsupported
   version. `PhpInfo.kind` (`brew`, `variant` or `path`; absent from an older yardd, which has

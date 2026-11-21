@@ -44,6 +44,16 @@ pub async fn spawn(ctx: Arc<Context>, debounce: Duration, rescan: Duration) -> J
         );
     }
     let engines = canonical(&ctx.paths.engines_dir());
+    // The user's runtime recipes, made here too so a first one dropped in is seen (runtimes
+    // spec §5.3). Only a `*.toml` directly in it is a recipe; build files under `php/` keep the
+    // periodic scan.
+    if let Err(e) = std::fs::create_dir_all(ctx.paths.runtimes_dir()) {
+        tracing::warn!(
+            "cannot create {}: {e}; new runtime recipes need `yard restart`",
+            ctx.paths.runtimes_dir().display()
+        );
+    }
+    let runtimes = canonical(&ctx.paths.runtimes_dir());
     let tunnel_overrides = canonical(&ctx.paths.tunnel_overrides_dir());
     let tomls: BTreeSet<PathBuf> =
         [ctx.paths.yard_toml(), ctx.paths.sites_toml(), ctx.paths.ports_toml(), ctx.paths.services_toml()]
@@ -56,8 +66,13 @@ pub async fn spawn(ctx: Arc<Context>, debounce: Duration, rescan: Duration) -> J
     let managed_root = canonical(&ctx.paths.managed_sites_dir());
     let mut managed = managed_dirs(&ctx.paths);
     let mut includes = nginx_include_dirs(&ctx.paths);
-    let mut watch =
-        vec![canonical(ctx.paths.root()), overrides.clone(), tunnel_overrides.clone(), engines.clone()];
+    let mut watch = vec![
+        canonical(ctx.paths.root()),
+        overrides.clone(),
+        tunnel_overrides.clone(),
+        engines.clone(),
+        runtimes.clone(),
+    ];
     watch.extend(projects.iter().cloned());
     watch.extend(managed.iter().cloned());
     watch.extend(includes.iter().cloned());
@@ -117,6 +132,8 @@ pub async fn spawn(ctx: Arc<Context>, debounce: Duration, rescan: Duration) -> J
                         || is_project_file(p, &projects)
                         || is_project_file(p, &managed)
                         || p.parent() == Some(engines.as_path())
+                        || (p.parent() == Some(runtimes.as_path())
+                            && p.extension().is_some_and(|x| x == "toml"))
                 });
             let overridden = changed.iter().any(|p| {
                 p.parent() == Some(overrides.as_path())

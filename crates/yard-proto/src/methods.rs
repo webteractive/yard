@@ -785,7 +785,7 @@ mod db_tests {
 
     #[test]
     fn protocol_is_2_16() {
-        assert_eq!(crate::PROTOCOL_VERSION, "2.16");
+        assert_eq!(crate::PROTOCOL_VERSION, "2.17");
     }
 
     #[test]

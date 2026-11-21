@@ -29,6 +29,9 @@ pub struct Snapshot {
     /// The engines this reconcile ran with: the built-ins, the carried recipes and the user's
     /// (recipes spec §7). Every reader of the snapshot sees the same set.
     pub engines: std::sync::Arc<Engines>,
+    /// The runtimes this reconcile ran with: the carried recipes and the user's (runtimes spec
+    /// §5.3). Every reader of the snapshot sees the same set.
+    pub runtimes: std::sync::Arc<yard_core::runtimes::Runtimes>,
     pub tld: String,
     pub resolution: Resolution,
     /// The instances in `services` that are not stopped but have no unit, and why: their keg
@@ -69,6 +72,11 @@ pub struct State {
     pub recipes: crate::engines::RecipeLoader,
     /// The recipe files changed at the last reconcile: `engines_changed` follows `reconciled`.
     pub engines_changed: bool,
+    /// The user's runtime recipes, with each one's last good version (runtimes spec §5.3).
+    pub runtime_recipes: crate::runtimes::RuntimeLoader,
+    /// The runtime recipe files changed at the last reconcile: `runtimes_changed` follows
+    /// `reconciled`.
+    pub runtimes_changed: bool,
     /// What the defaults check wrote since yardd started, oldest first (explicit-defaults
     /// spec §2.2), for doctor's `runtime-default-written` lines.
     pub defaults_written: Vec<crate::defaults::Written>,
@@ -93,6 +101,8 @@ impl State {
             slept: BTreeMap::new(),
             recipes: crate::engines::RecipeLoader::default(),
             engines_changed: false,
+            runtime_recipes: crate::runtimes::RuntimeLoader::default(),
+            runtimes_changed: false,
             defaults_written: vec![],
             installs_seen: None,
         })

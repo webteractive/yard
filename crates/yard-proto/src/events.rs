@@ -65,6 +65,9 @@ pub enum Event {
     /// The set of engines changed: a recipe was added, edited, broken or removed (protocol
     /// 2.13). Clients ask `engines.list` again.
     EnginesChanged,
+    /// The set of runtimes changed: a recipe in `~/.yard/runtimes` was added, edited, broken or
+    /// removed (protocol 2.17). Clients ask `runtimes.list` again.
+    RuntimesChanged,
     /// An event a newer yardd sends that this build does not know (`{"type":"unknown"}`);
     /// never sent, and a client drops it.
     #[serde(other)]
@@ -81,7 +84,7 @@ impl Event {
             Event::PortConflict { .. } => Topic::Ports,
             Event::JobProgress { .. } | Event::JobFinished { .. } => Topic::Jobs,
             Event::TunnelChanged { .. } => Topic::Tunnels,
-            Event::Reconciled { .. } | Event::EnginesChanged => Topic::State,
+            Event::Reconciled { .. } | Event::EnginesChanged | Event::RuntimesChanged => Topic::State,
             Event::Unknown => return None,
         })
     }
@@ -99,6 +102,15 @@ mod tests {
         assert_eq!(e.topic(), Some(Topic::State));
         let back: Event = serde_json::from_value(json!({"type":"engines_changed"})).unwrap();
         assert_eq!(back, Event::EnginesChanged);
+    }
+
+    #[test]
+    fn runtimes_changed_round_trips() {
+        let e = Event::RuntimesChanged;
+        assert_eq!(serde_json::to_value(&e).unwrap(), json!({"type":"runtimes_changed"}));
+        assert_eq!(e.topic(), Some(Topic::State));
+        let back: Event = serde_json::from_value(json!({"type":"runtimes_changed"})).unwrap();
+        assert_eq!(back, Event::RuntimesChanged);
     }
 
     #[test]

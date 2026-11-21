@@ -159,6 +159,13 @@ pub struct RuntimeSummary {
     /// (explicit-defaults spec §2.5; protocol 2.15 always sends the field).
     #[serde(default)]
     pub default: Option<String>,
+    /// `php`, `node` or `recipe` (protocol 2.17; `None` from an older yardd).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
+    /// The versions the recipe lists (`[versions]`), which a client can offer to install
+    /// (protocol 2.17).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub listed: Vec<String>,
 }
 
 /// `runtimes.list`: every runtime, and the recipes that did not load.
@@ -561,6 +568,11 @@ pub struct StatusInfo {
     /// protocol 2.13), including those whose engine runs on its last good version.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub engine_errors: Vec<YardError>,
+    /// The user's runtime recipes that did not load (`RUNTIME_RECIPE_INVALID`,
+    /// `<file>:<line>: <why>`; protocol 2.17), including those whose runtime runs on its last
+    /// good version.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub runtime_errors: Vec<YardError>,
 }
 
 /// A service instance asleep, in `status`.
@@ -1058,6 +1070,24 @@ pub struct DbCommand {
 
 #[cfg(test)]
 pub(crate) mod tests {
+    #[test]
+    fn status_without_runtime_errors_reads_as_none() {
+        // A 2.16 yardd sends no runtime_errors; the field reads as empty.
+        let old = serde_json::json!({
+            "version": {"cli": null, "daemon": "0.1.11", "helper": null, "protocol": "2.16", "commit": "x", "build_date": "d"},
+            "profile": "standard", "tld": "yard", "units": [], "sites": 0, "config_error": null
+        });
+        let back: StatusInfo = serde_json::from_value(old).unwrap();
+        assert!(back.runtime_errors.is_empty());
+    }
+
+    #[test]
+    fn a_runtime_summary_without_kind_or_listed_still_reads() {
+        let old = serde_json::json!({"key":"composer","name":"Composer","origin":"carried","shims":["composer"],"installed":[],"default":null});
+        let back: RuntimeSummary = serde_json::from_value(old).unwrap();
+        assert_eq!(back.kind, None);
+        assert!(back.listed.is_empty());
+    }
 
     /// An older yardd's `php.list` row has neither `kind` nor `variants` (protocol 2.16).
     #[test]

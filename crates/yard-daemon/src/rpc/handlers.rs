@@ -35,7 +35,12 @@ pub async fn handle(ctx: &Context, method: &str, params: Value) -> Result<Value,
         methods::DOCTOR => json(Ok(doctor(ctx, doctor_params(params)?).await)),
         methods::SITES_LIST => {
             let mut sites = snapshot(ctx).await?.resolution.sites;
-            crate::runtimes::fill_sites(&mut sites, &ctx.paths, &ctx.runtimes, &ctx.brew);
+            crate::runtimes::fill_sites(
+                &mut sites,
+                &ctx.paths,
+                &*super::runtimes::registry(ctx).await,
+                &ctx.brew,
+            );
             json(Ok(sites))
         }
         methods::SITES_LINK => json(link(ctx, parse(params)?).await),
@@ -191,7 +196,7 @@ pub(super) async fn site(ctx: &Context, name: &str) -> Result<SiteInfo, YardErro
         .find(|s| s.name == name)
         .ok_or_else(|| not_found(name))?;
     let mut one = [site];
-    crate::runtimes::fill_sites(&mut one, &ctx.paths, &ctx.runtimes, &ctx.brew);
+    crate::runtimes::fill_sites(&mut one, &ctx.paths, &*super::runtimes::registry(ctx).await, &ctx.brew);
     let [site] = one;
     Ok(site)
 }
@@ -269,6 +274,7 @@ async fn status(ctx: &Context) -> Result<StatusInfo, YardError> {
         sites: snapshot.as_ref().map_or(0, |s| s.resolution.sites.len()),
         config_error: ctx.reconciler.last_error().await,
         engine_errors: snapshot.as_ref().map(|s| crate::engines::errors(&s.engines)).unwrap_or_default(),
+        runtime_errors: snapshot.as_ref().map(|s| crate::runtimes::errors(&s.runtimes)).unwrap_or_default(),
         sleeping: asleep
             .into_iter()
             .filter_map(|(name, since)| {

@@ -2367,3 +2367,19 @@ async fn a_keg_whose_formula_left_the_tap_warns() {
     let report = e.offline(&e.helper).await;
     assert!(!report.checks.iter().any(|c| c.id == "php-formula-gone:7.0"));
 }
+
+#[tokio::test]
+async fn a_broken_recipe_is_doctors_runtime_check() {
+    let e = env().await;
+    std::fs::create_dir_all(e.fx.paths.runtimes_dir()).unwrap();
+    std::fs::write(e.fx.paths.runtimes_dir().join("e2e.toml"), "schema = 1\nkey = \"e2e\"\nname = \n")
+        .unwrap();
+    let report = e.offline(&e.helper).await;
+    let c = only(&report, "runtime:e2e");
+    assert_eq!(c.status, CheckStatus::Fail, "{c:?}");
+    assert!(c.message.contains("e2e.toml:3:"), "{c:?}");
+    assert_eq!(
+        c.hint.as_deref(),
+        Some(format!("fix {}", e.fx.paths.runtimes_dir().join("e2e.toml").display()).as_str())
+    );
+}

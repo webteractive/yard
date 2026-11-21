@@ -23,9 +23,86 @@ use yard_proto::{ErrorCode, SettingSource, SiteInfo, SiteKind, SiteRuntime, Yard
 
 const CURL: &str = "/usr/bin/curl";
 
-/// The runtimes this yardd knows: the carried recipes (user recipes come later).
-pub fn registry() -> Runtimes {
-    Runtimes::carried()
+/// The largest runtime recipe Yard reads.
+const RECIPE_MAX: u64 = 64 * 1024;
+
+/// Every `*.toml` file directly in `runtimes/`, sorted, and its text (`None` when it cannot be
+/// read as a small text file).
+fn recipe_files(paths: &Paths) -> Vec<(PathBuf, Option<String>)> {
+    let dir = paths.runtimes_dir();
+    let mut names: Vec<String> =
+        list_dir(&dir).into_iter().filter(|n| n.ends_with(".toml") && !n.starts_with('.')).collect();
+    names.sort();
+    names
+        .into_iter()
+        .map(|n| dir.join(n))
+        .filter(|f| f.symlink_metadata().is_ok())
+        .map(|f| {
+            let text = crate::project::read_small(&f, RECIPE_MAX);
+            (f, text)
+        })
+        .collect()
+}
+
+/// The runtimes with the user's recipes, read once: for doctor and for an RPC before the first
+/// reconcile, which have no last good versions to keep.
+pub fn load_once(paths: &Paths, opts: &LoadOptions) -> Runtimes {
+    RuntimeLoader::new(opts.clone()).load(paths).0
+}
+
+/// Keeps each user recipe's last good version between reconciles, and what the files said, so a
+/// reconcile knows whether the set changed (runtimes spec §5.3), as the engines' loader does.
+#[derive(Debug, Clone, Default)]
+pub struct RuntimeLoader {
+    opts: LoadOptions,
+    last_good: BTreeMap<String, RuntimeRecipe>,
+    /// Each file and its text at the last load; `None` before the first.
+    seen: Option<Vec<(PathBuf, Option<String>)>>,
+}
+
+impl RuntimeLoader {
+    pub fn new(opts: LoadOptions) -> Self {
+        RuntimeLoader { opts, ..Default::default() }
+    }
+
+    /// The runtimes now, and whether any recipe file was added, edited or removed since the
+    /// last load (never on the first).
+    pub fn load(&mut self, paths: &Paths) -> (Runtimes, bool) {
+        let files = recipe_files(paths);
+        let changed = self.seen.as_ref().is_some_and(|seen| *seen != files);
+        let texts: BTreeMap<PathBuf, Option<String>> = files.iter().cloned().collect();
+        let list = |_: &Path| {
+            files
+                .iter()
+                .filter_map(|(f, _)| f.file_name())
+                .map(|n| n.to_string_lossy().into_owned())
+                .collect()
+        };
+        let read = |p: &Path| -> Option<Result<String, YardError>> {
+            Some(texts.get(p)?.clone().ok_or_else(|| {
+                YardError::new(ErrorCode::RuntimeRecipeInvalid, "is not a text file of at most 64 KiB")
+            }))
+        };
+        let user = yard_core::runtimes::user::read(paths, &list, &read, &self.opts);
+        let runtimes = Runtimes::with_user(user, &mut self.last_good);
+        self.seen = Some(files);
+        (runtimes, changed)
+    }
+}
+
+/// What `status`, `runtimes.list` and doctor say about the recipes: each file that did not
+/// load, and for one whose runtime runs on, that it does.
+pub fn errors(runtimes: &Runtimes) -> Vec<YardError> {
+    let mut out: Vec<YardError> = runtimes.errors().iter().map(|e| e.to_yard_error()).collect();
+    for rt in runtimes.iter() {
+        if let Some(e) = runtimes.stale(rt.key()) {
+            let mut error = e.to_yard_error();
+            error.message =
+                format!("{} (the {} runtime runs on its last good version)", error.message, rt.key());
+            out.push(error);
+        }
+    }
+    out
 }
 
 fn list_dir(dir: &Path) -> Vec<String> {
