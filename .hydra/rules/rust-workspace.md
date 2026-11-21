@@ -24,7 +24,12 @@ triggers:
   (`ui`, `theme`, `editor` are GPL).
 - Runtimes (runtimes spec) live in `yard-core::runtimes` (the contract, the recipe format, the
   carried `crates/yard-core/runtimes/*.toml`, the pin walk, Composer's rules, the shim's command) and
-  `yard-daemon::runtimes` (installs, `fill_runtimes`, `in_use`). Install tests use `file://`
+  `yard-daemon::runtimes` (installs, `fill_runtimes`, `in_use`, the `RuntimeLoader` that keeps each
+  user recipe's last good version). The user's recipes are read by `runtimes::user::read` in core,
+  given `list`/`read` closures, so yardd and the shims read them one way; `Runtimes::with_user`
+  joins them to the carried ones, and yardd publishes the set in each snapshot (never a set fixed at
+  start). Shim tests for user recipes (`crates/yard-shim/tests/recipes.rs`) name path versions in
+  temp dirs, with `HOME` set to the temp dir. Install tests use `file://`
   fixtures shaped like getcomposer.org with `LoadOptions { allow_file_urls: true }` and a recipe
   loaded as `Origin::Carried` (only a carried recipe may have an index); daemon tests that need an
   installed Composer write `installs/composer/<v>/` and its `.yard-install.toml` by hand, so no test

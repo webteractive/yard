@@ -110,6 +110,15 @@ up what they add:
   refused while a site runs it. It needs yardd built from this checkout and brew's `php@8.4`,
   refuses to start while `php@8.4-zts` is installed or `~/.yard/runtimes/php` holds a file, and
   removes what it added.
+- `e2e-runtimes.sh` checks user runtime recipes (runtimes spec §5, §6): it writes `e2e-jq` (jq
+  1.7.1's macOS arm64 binary, a pinned download) and `e2e-py` (Apple's `/usr/bin/python3` as a path
+  version) into `~/.yard/runtimes`, checks yardd lists them and links their shims with no restart,
+  installs both (the path one installs nothing), runs them through their shims from a pin file and a
+  `.yard`, checks a missing version's hint, `yard runtimes check` on a bad hash, a broken recipe in
+  `yard runtimes` and doctor while yardd keeps its last good version, that the default jq is not
+  uninstalled, and that removing the recipes removes their links. It needs yardd built from this
+  checkout, Apple's python3 and the network, refuses to start while either recipe, its install or
+  link exists, and puts `yard.toml` and `sites.toml` back once the recipes are gone.
 
 The scripts that add or use instances check that the listeners on 3306, 5432 and 6379 (DBngin,
 Postgres.app) come out unchanged, leaving out a port Yard's own instance holds: it sleeps and wakes

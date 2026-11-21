@@ -248,7 +248,16 @@ from M6, `Yard.app` (Rust, GPUI) are pure JSON-RPC clients of the daemon.
   from 3890b9e (maintainer approved the run); its first pass found the script's page printing
   `PHP_ZTS`, a bool that echoes nothing when false, so it now prints `(int) PHP_ZTS`, and its
   cleanup now removes the `~/.yard/runtimes` it created. `checklist.sh` (77/77) and
-  `checklist-installs.sh` (14/14) passed on the same build.
+  `checklist-installs.sh` (14/14) passed on the same build. Plan 3 (user runtime recipes,
+  `docs/superpowers/plans/2026-11-21-yard-runtimes-3-user-recipes.md`, approved 2026-11-21, run
+  natively, its final review native too) is built on main with protocol 2.17: `~/.yard/runtimes/*.toml`
+  join the carried recipes (`Runtimes::with_user`, each broken one's last good version kept by
+  yardd), published in each reconcile's snapshot and watched; a version can be a `path` the user
+  installed (no `[source]` needed); a sealed install keeps its execute bits; each recipe's shims are
+  linked into `bin/` and recorded in `state/shims.json`; `yard-shim` runs any command a user recipe
+  owns; `yard runtimes check <file>`; doctor's `runtime:<key>`; and Yard.app's All runtimes screen.
+  The spec's §23 lists what the build decided. `scripts/e2e-runtimes.sh` and `checklist.sh`'s new
+  RT1/RT2 have not run yet (the script downloads; the checklist drives the app).
 - Explicit defaults (maintainer, 2026-11-19: "I want yard to be explicit on what it runs"): a
   runtime's default is an exact version written in `yard.toml` (`default_php = "8.4"`,
   `default_node = "22.23.5"`, `[runtimes.composer] default = "2.11.2"`), filled in by yardd at the
@@ -677,6 +686,20 @@ none). On a Mac without one, follow "Setting up a Mac" above and write down what
   it backs up and restores `yard.toml` and `sites.toml`, removes the two sites, the build file, the
   zts keg and the folders it left, and fails if Herd's resolver changed; ask the maintainer first.
   `shellcheck scripts/e2e-php-builds.sh` stays clean.
+- `scripts/e2e-runtimes.sh` — real-machine user runtime recipes check after `e2e-m1.sh`: writes
+  `~/.yard/runtimes/e2e-jq.toml` (jq 1.7.1's macOS arm64 binary, a pinned download) and
+  `e2e-py.toml` (Apple's `/usr/bin/python3` as a path version, no `[source]`), checks `yard runtimes`
+  lists both and `bin/e2e-jq`/`bin/e2e-py` are linked within 5 s, installs both (the path version
+  installs nothing), runs `e2e-jq --version` from a `.e2e-jq-version` and `e2e-py` from a `.yard`'s
+  `[runtimes]` in a scratch dir under `$TMPDIR`, checks a missing version's install hint, `yard
+  runtimes check` on a bad hash, a broken recipe in `yard runtimes` and doctor (`runtime:e2e-jq`
+  warn) while the shim names the file, that the default jq cannot be uninstalled, and that removing
+  the recipes removes their links and `state/shims.json` entries. It needs yardd built from this
+  checkout (it compares the commit), Apple's python3 and the network; it refuses to start while
+  either recipe, `installs/e2e-jq` or either link exists; it backs up and restores `yard.toml` and
+  `sites.toml` after the recipes are gone (so yardd writes no default into them), removes the
+  sealed jq install, and fails if Herd's resolver changed; ask the maintainer first.
+  `shellcheck scripts/e2e-runtimes.sh` stays clean.
 
 ## Verifying a change on a real machine
 
@@ -706,7 +729,7 @@ Mac that is not set up yet, follow Machines → Setting up a Mac first.
 ## Layout (planned, spec §3.2)
 
 - `crates/yard-proto` — wire types, error codes, JSON-RPC framing (shared by daemon, helper, CLI, and from M6 Yard.app, which uses the types directly).
-- `crates/yard-core` — pure logic: paths, config, port registry, site resolution, rendering, write planning, restart policy. Most unit tests live here. `services/engines/` is the engine contract, the built-ins and the recipe engine; `crates/yard-core/engines/*.toml` are the carried recipes, compiled in. `runtimes/` is the runtime contract, the runtime recipe format, the pin walk and Composer's rules; `crates/yard-core/runtimes/*.toml` are the carried runtime recipes. `php.rs` names PHP builds (`PhpBuild`), and `php_builds.rs` is the one place that says which builds are installed and where each prefix is (brew's kegs and the user's checked build files).
+- `crates/yard-core` — pure logic: paths, config, port registry, site resolution, rendering, write planning, restart policy. Most unit tests live here. `services/engines/` is the engine contract, the built-ins and the recipe engine; `crates/yard-core/engines/*.toml` are the carried recipes, compiled in. `runtimes/` is the runtime contract, the runtime recipe format, the pin walk and Composer's rules (`runtimes/user.rs` reads the user's recipes the same way for yardd and the shims); `crates/yard-core/runtimes/*.toml` are the carried runtime recipes. `php.rs` names PHP builds (`PhpBuild`), and `php_builds.rs` is the one place that says which builds are installed and where each prefix is (brew's kegs and the user's checked build files).
 - `crates/yard-daemon` — every side effect; the `yardd` binary and the `yard-fake-unit` test fixture.
 - `crates/yard-helper` — the root helper.
 - `crates/yard-client` — the connection to yardd that the CLI and Yard.app share (M6).

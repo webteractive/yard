@@ -142,6 +142,50 @@ into Yard's conf.d. An extension for a variant or a build of your own comes from
 that build's own `phpize`; `composer.json`'s `require.php` only ever picks brew's plain builds.
 Yard never runs a PHP from Herd's or DBngin's folders.
 
+## Runtimes of your own
+
+Any other runtime is one file, `~/.yard/runtimes/<key>.toml`; yardd sees it within a couple of
+seconds, links its commands into `~/.yard/bin` and lists it in `yard runtimes`, with no restart:
+
+```toml
+schema = 1
+key = "bun"                              # the file's name
+name = "Bun"
+pin_files = [".bun-version"]             # nearest wins, as .nvmrc does for Node
+uses_when = ["bun.lock"]
+
+[shims.bun]
+exec = ["{home}/bin/bun"]
+[shims.bunx]
+exec = ["{home}/bin/bun", "x"]
+
+[source]
+kind = "download"
+url = "https://github.com/oven-sh/bun/releases/download/bun-v{version}/bun-darwin-aarch64.zip"
+strip = 1
+
+[versions."1.2.4"]
+sha256 = "…"                             # the download is checked against it
+```
+
+`yard runtime install bun 1.2.4` downloads it into `~/.yard/installs/bun/1.2.4/` (read-only), and
+plain `bun` then runs the version the project pins: `[runtimes] bun = "1.2"` in its `.yard`, a
+`.bun-version`, `yard runtime use bun 1.2`, or `yard.toml`'s `[runtimes.bun] default`. A version
+you installed yourself is a path instead, and then the recipe needs no `[source]`:
+
+```toml
+[versions."3.12"]
+path = "/Library/Frameworks/Python.framework/Versions/3.12"
+```
+
+Yard installs nothing for it and never removes it, and refuses a path in Herd's, DBngin's or
+Postgres.app's folders or another version manager's (`~/.nvm`, `~/.pyenv`, mise, asdf, fnm).
+`yard runtimes check <file>` loads a recipe without a daemon and shows its commands and what each
+version would install, or its first error with the line. A recipe that stops loading is named by
+`yard status`, `yard runtimes`, `yard doctor` (`runtime:<key>`) and Yard.app's All runtimes screen,
+and yardd keeps its last good version; its command names the file until it is fixed. A
+`composer.toml` there replaces Yard's own Composer recipe; `php` and `node` cannot be replaced.
+
 ## Old PHP and MySQL
 
 PHP 7.0 to 7.3 can log in to MySQL only with `mysql_native_password`, so a MySQL 8 instance
@@ -267,7 +311,8 @@ error, 3 `yardd` is not running.
 | `yard node install [<spec>]` / `uninstall <version>` | yes | Installs a Node version (`22`, `22.17`, `16.14.0`, `lts/iron`, `lts/*`; with none, the one the current directory pins) with fnm, installing fnm with brew first if it is missing; Ctrl-C cancels it. `uninstall` takes an installed version and is refused with `NODE_IN_USE` while the default or a linked site would be left with no version to run. |
 | `yard node default <version>` | yes | Sets the Node for sites and directories that pin none, an exact installed version (`22.23.5`; a line such as `22` is refused, listing what it matches). With none written, yardd writes the newest installed 22.x, else the newest installed. Its version cannot be uninstalled until the default moves. |
 | `yard node use <spec> [--site <name>]` / `unuse [--site <name>]` | yes | Pins a site's Node, in its managed `.yard` or else `sites.toml`, or removes that pin. Refused for a site with a committed `.yard`: edit its `node`. |
-| `yard runtimes` | yes | Every runtime (PHP, Node, Composer) with its shims, installed versions and default. |
+| `yard runtimes` | yes | Every runtime (PHP, Node, Composer and your own, from `~/.yard/runtimes`) with its kind, shims, installed versions and default, and any recipe that did not load. |
+| `yard runtimes check <file>` | no | Loads a runtime recipe without installing anything and shows its commands, pin files and what each version would install, or its first error with the line (exit 1). |
 | `yard runtime list <key>` | yes | A runtime's installed versions, the default and the sites on each. |
 | `yard runtime install <key> [<spec>]` / `uninstall <key> <version>` | yes | Installs a version (`composer 2`, the current line; `2.2`, the LTS for PHP below 7.2.5; or an exact one such as `2.11.2`; with none, the one the current directory runs). `uninstall` is refused with `RUNTIME_IN_USE` while the default or a linked site would be left with no version to run. For `php` and `node` these are `yard php` and `yard node`. |
 | `yard runtime default <key> <version>` | yes | The version for projects with no pin of their own (`[runtimes.<key>] default` in `yard.toml`), an exact installed version; it lists the sites whose PHP cannot run it and Yard cannot pin itself, with the fix for each. With none written, yardd writes the newest installed Composer at or above 2.3.0. Its version cannot be uninstalled until the default moves. |

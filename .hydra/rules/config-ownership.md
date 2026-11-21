@@ -70,6 +70,13 @@ Herd overwriting user config is one of the pain points Yard exists to fix. Keep 
   - Yard never re-initializes a database's data: `yard doctor` fails `service-data:<i>` for a MySQL or
     PostgreSQL instance whose `data/` is missing or empty and names `yard service remove <i> && yard
     service add …`; it reads Redis's and MinIO's directories not at all.
+  - A runtime recipe, `runtimes/<key>.toml`, is the user's alone: Yard never creates, edits or
+    deletes it, and never removes a `path` version it names. yardd and the shims only read it.
+    Reconcile keeps `bin/<shim>` a link to `yard-shim` for each loaded runtime's shims and records
+    the recipe names it linked in `state/shims.json` (generated, written whole); it removes only a
+    recorded link that still points at a `yard-shim` once no runtime wants it, and leaves any other
+    file in `bin/` alone. An install (`installs/<key>/<v>/`) is sealed read-only, files keeping
+    their execute bits.
   - A PHP build file, `runtimes/php/<build>.toml`, is the user's alone: Yard never creates, edits
     or deletes it (`yard php uninstall` of a path build is refused, naming the file to remove).
     yardd reads it and records its check in `state/php-builds.json`, which only yardd writes, whole,

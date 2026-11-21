@@ -167,6 +167,7 @@ services.toml                 # the service instances (§8.2), one [services."<i
 state/hashes.json             # hash of every generated file as Yard last wrote it
 state/php-modules.json        # each PHP keg's compiled-in modules (`php -n -m`), keyed by its canonical path
 state/php-builds.json         # each path PHP build's check: prefix, bin/php mtime, php-config's version and ini dir, or its error (runtimes spec §10.3)
+state/shims.json              # the bin/ links reconcile made for recipe runtimes' shims (runtimes spec §5.3)
 state/tunnels.json            # M5, 0600: each named tunnel's Cloudflare id, name, credentials path and routed hosts, and the DNS records left (dns_left)
 dnsmasq/dnsmasq.conf          # generated
 php/<ver>/php.ini             # generated
@@ -200,7 +201,7 @@ node/                         # FNM_DIR (M4c): written only by fnm, which Yard r
 node/lts.toml                 # generated: LTS codename → major, refreshed on each install
 installs/<key>/<version>/     # runtime versions Yard downloaded (Composer's composer.phar), built in installs/<key>/.stage-* and renamed into place
 installs/<key>/<version>/.yard-install.toml  # generated: the version, URL, SHA-256, the PHP it needs, when; a directory without it is not installed
-runtimes/                     # the user's runtime recipes (runtimes spec §5; not read until its plan 3)
+runtimes/<key>.toml           # USER-OWNED: a runtime recipe of one's own (runtimes spec §5)
 runtimes/php/<build>.toml     # USER-OWNED: a PHP build of one's own, named by its prefix (runtimes spec §10.3)
 cache/<key>/                  # a runtime's {cache}
 yardd.sock

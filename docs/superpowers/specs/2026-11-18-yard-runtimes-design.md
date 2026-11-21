@@ -723,3 +723,35 @@ protocol 2.16. Where the build departs from the text above, this section is the 
 - **Yard.app**: a Kind column, and **Install variant…** in the selected plain build's controls
   (not on every row, per the app rule); a path build has no Install or Uninstall. A variant of a
   line whose plain build is not installed is installed from the CLI.
+
+## 23. What plan 3's build decided (2026-11-21)
+
+Plan 3 (`docs/superpowers/plans/2026-11-21-yard-runtimes-3-user-recipes.md`) built §5's user recipes
+with protocol 2.17. Where the build departs from the text above, this section is the record.
+
+- **`[source]` may be left out** when every `[versions]` entry is a `path` (a recipe for Apple's
+  Python names no download); a `sha256` version still needs `kind = "download"`, and the error says
+  so on its line.
+- **One installed-versions seam.** `runtimes::select::installed` takes the recipe and returns each
+  version with its `{home}`: a download and its record, or a path version, which counts while it
+  exists and neither the path as written nor where it leads is another tool's, so a symlink into
+  `~/.pyenv` is refused. Composer's pick (`pick_runtime`, PHP optional) reads the same set.
+- **The registry lives in the snapshot.** Reconcile step 0 loads the runtimes beside the engines
+  (`RuntimeLoader`, last good versions kept); RPCs, doctor and the defaults check read the snapshot's,
+  and before the first reconcile the recipes read once. The watcher reconciles on a `*.toml` directly
+  in `runtimes/`.
+- **A sealed install keeps its execute bits** (0555), so a downloaded program runs; a bare download
+  no shim runs directly (Composer's phar) is sealed 0444 as before.
+- **`state/shims.json`** is `{"links": [...]}`; reconcile removes only a recorded link that still
+  points at a `yard-shim`, and never records a name a file of the user's already held.
+- **The shims keep no last good version** (§5.3): a broken `bun.toml` stops `bun`, naming its file and
+  line, while yardd and doctor report it as running on its last good version. A name no recipe
+  defines (a link a removed recipe left) is `RUNTIME_UNKNOWN`, hint `yard runtimes`.
+- **Protocol 2.17**: `runtimes_changed`, `StatusInfo.runtime_errors`, `RuntimesList.errors` filled,
+  and `RuntimeSummary.kind`, `listed` (the recipe's versions) and `paths` (the installed versions that
+  are paths, which the app never offers to uninstall), all optional.
+- **Yard.app's Runtimes screen** is "All runtimes" in the sidebar's Runtimes group. PHP and Node rows
+  open their own screens; a recipe runtime offers Install version… (its listed versions not
+  installed), Install… with a spec (for the carried Composer, or a recipe that lists none), and Make
+  default and Uninstall per installed version. `checklist.sh` checks it with RT1 (a dropped-in recipe
+  and then its error) and RT2 (Make default), since the scratch yardd allows no `file://` download.
