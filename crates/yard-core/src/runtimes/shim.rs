@@ -3,7 +3,7 @@
 
 use super::recipe::{Refuse, RuntimeRecipe, ShimDef, Vars, expand};
 use super::resolve::PinSource;
-use super::select::{InstallRecord, fill_candidate, fitting, needs_pin, offer_spec, requires_php};
+use super::select::{Installed, fill_candidate, fitting, needs_pin, offer_spec, requires_php};
 use super::version::{RuntimeVersion, VersionSpec, pick};
 use crate::Paths;
 use crate::shim::{ShimCommand, child_path};
@@ -260,63 +260,72 @@ pub enum Pick {
     BrewComposer(PathBuf),
 }
 
-/// The Composer a project runs (runtimes spec §9.2, explicit-defaults spec §2). A pin
-/// (`[runtimes] composer`, the site's setting, or `yard.toml`'s default passed as
-/// [`PinSource::Default`]) is a prefix, and an exact one is itself; the newest installed
-/// match runs, unless it needs a newer PHP than the project's (`INVALID_ARGUMENT`, naming
-/// where the PHP came from, `php_from`, and the version that fits). With no pin nothing is
-/// picked by rule: while Yard has no Composer installed at all, brew's `bin/composer` runs
-/// where the project's PHP can run it; otherwise it is `RUNTIME_MISSING`.
-pub fn pick_composer(
+/// The version of `recipe` a project runs (runtimes spec §8, §9.2, explicit-defaults spec
+/// §2). A pin (`[runtimes] <key>`, the site's setting, a pin file, or `yard.toml`'s default
+/// passed as [`PinSource::Default`]) is a prefix, and an exact one is itself; the newest
+/// installed match runs from its own `home`. With `php` (Composer's project PHP, its full
+/// version and where it came from), a match that needs a newer PHP is `INVALID_ARGUMENT`
+/// naming the version that fits. With no pin nothing is picked by rule: while Yard has no
+/// version installed at all, brew's `bin/composer` (`brew_composer`) runs where the
+/// project's PHP can run it; otherwise it is `RUNTIME_MISSING`.
+pub fn pick_runtime(
     recipe: &RuntimeRecipe,
     pin: Option<(VersionSpec, PinSource)>,
-    php_full: &RuntimeVersion,
-    php_from: &str,
-    installed: &[(RuntimeVersion, InstallRecord)],
+    php: Option<(&RuntimeVersion, &str)>,
+    installed: &[Installed],
     brew_composer: Option<PathBuf>,
-    paths: &Paths,
 ) -> Result<Pick, YardError> {
-    let versions: Vec<RuntimeVersion> = installed.iter().map(|(v, _)| v.clone()).collect();
+    let versions: Vec<RuntimeVersion> = installed.iter().map(|i| i.version.clone()).collect();
     let key = &recipe.key;
     let Some((spec, source)) = pin else {
         let newest_needs = recipe.requires.iter().map(|r| &r.php).max();
-        if installed.is_empty()
+        if let Some((php_full, _)) = php
+            && installed.is_empty()
             && let Some(brew) = brew_composer
             && newest_needs.is_none_or(|needs| php_full >= needs)
         {
             return Ok(Pick::BrewComposer(brew));
         }
-        let (message, hint) = if needs_pin(recipe, None, &versions, php_full) {
-            let message = format!(
-                "{} has no pin for this project, whose PHP {php_full} ({php_from}) is older than its default needs",
-                recipe.name
-            );
-            (message, fit_hint(recipe, &versions, php_full))
-        } else {
-            let message = format!("no {} default is written in yard.toml", recipe.name);
-            let hint = match fill_candidate(recipe, &versions) {
-                Some(v) => format!("yard runtime default {key} {v}"),
-                None => format!("yard runtime install {key}"),
-            };
-            (message, hint)
+        let (message, hint) = match php {
+            Some((php_full, php_from)) if needs_pin(recipe, None, &versions, php_full) => (
+                format!(
+                    "{} has no pin for this project, whose PHP {php_full} ({php_from}) is older than its default needs",
+                    recipe.name
+                ),
+                fit_hint(recipe, &versions, php_full),
+            ),
+            _ => {
+                let message = format!("no {} default is written in yard.toml", recipe.name);
+                let hint = match fill_candidate(recipe, &versions) {
+                    Some(v) => format!("yard runtime default {key} {v}"),
+                    None => format!("yard runtime install {key}"),
+                };
+                (message, hint)
+            }
         };
         return Err(YardError::new(ErrorCode::RuntimeMissing, message).with_hint(hint));
     };
     if let Some(v) = pick(&spec, &versions) {
-        let record = installed.iter().find(|(iv, _)| *iv == v).map(|(_, r)| r);
-        let needs = record.and_then(|r| r.requires_php.clone()).or_else(|| requires_php(recipe, &v));
-        if let Some(needs) = needs.filter(|needs| php_full < needs) {
-            return Err(YardError::new(
-                ErrorCode::InvalidArgument,
-                format!(
-                    "{} {v} needs PHP {needs} or later; this project runs PHP {php_full} ({php_from})",
-                    recipe.name
-                ),
-            )
-            .with_hint(fit_hint(recipe, &versions, php_full))
-            .with_data(serde_json::json!({ "version": v.to_string(), "needs_php": needs.to_string() })));
+        let entry = installed.iter().find(|i| i.version == v);
+        if let Some((php_full, php_from)) = php {
+            let needs = entry
+                .and_then(|i| i.record.as_ref())
+                .and_then(|r| r.requires_php.clone())
+                .or_else(|| requires_php(recipe, &v));
+            if let Some(needs) = needs.filter(|needs| php_full < needs) {
+                return Err(YardError::new(
+                    ErrorCode::InvalidArgument,
+                    format!(
+                        "{} {v} needs PHP {needs} or later; this project runs PHP {php_full} ({php_from})",
+                        recipe.name
+                    ),
+                )
+                .with_hint(fit_hint(recipe, &versions, php_full))
+                .with_data(serde_json::json!({ "version": v.to_string(), "needs_php": needs.to_string() })));
+            }
         }
-        return Ok(Pick::Run(v.clone(), paths.install_root(key, &v.to_string())));
+        let home = entry.map(|i| i.home.clone()).unwrap_or_default();
+        return Ok(Pick::Run(v.clone(), home));
     }
     Err(missing(recipe, &spec, &source))
 }
@@ -375,7 +384,7 @@ mod tests {
         list.iter().map(OsString::from).collect()
     }
 
-    fn installs(versions: &[&str]) -> Vec<(RuntimeVersion, InstallRecord)> {
+    fn installs(versions: &[&str]) -> Vec<Installed> {
         let r = composer();
         versions
             .iter()
@@ -388,7 +397,11 @@ mod tests {
                     sha256: "a".repeat(64),
                     installed_at: String::new(),
                 };
-                (version, record)
+                Installed {
+                    home: PathBuf::from(format!("/r/installs/composer/{version}")),
+                    version,
+                    record: Some(record),
+                }
             })
             .collect()
     }
@@ -399,14 +412,12 @@ mod tests {
         installed: &[&str],
         brew: Option<&str>,
     ) -> Result<Pick, YardError> {
-        pick_composer(
+        pick_runtime(
             &composer(),
             pin.map(|(s, src)| (spec(s), src)),
-            &v(php),
-            "the default",
+            Some((&v(php), "the default")),
             &installs(installed),
             brew.map(PathBuf::from),
-            &Paths::new("/r"),
         )
     }
 
@@ -553,5 +564,32 @@ mod tests {
         assert_eq!(e.code, ErrorCode::RuntimeMissing);
         assert_eq!(e.hint.as_deref(), Some("yard runtime install composer 2.2"));
         assert_eq!(pick(None, "8.4.27", &["2.2.32"], brew).unwrap_err().code, ErrorCode::RuntimeMissing);
+    }
+
+    fn py() -> RuntimeRecipe {
+        let text = "schema = 1\nkey = \"py\"\nname = \"Python\"\n\n[shims.py]\nexec = [\"{home}/bin/python3\"]\n\n[versions.\"3.9\"]\npath = \"/usr\"\n";
+        let file = PathBuf::from("/h/.yard/runtimes/py.toml");
+        crate::runtimes::recipe::parse_runtime_recipe(
+            text,
+            &file,
+            crate::runtimes::Origin::User(file.clone()),
+            &crate::services::engines::LoadOptions::default(),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn pick_runtime_runs_a_path_version_from_its_path() {
+        let installed = vec![Installed { version: v("3.9"), home: PathBuf::from("/usr"), record: None }];
+        let got = pick_runtime(&py(), Some((spec("3"), PinSource::Default)), None, &installed, None).unwrap();
+        assert_eq!(got, Pick::Run(v("3.9"), PathBuf::from("/usr")));
+    }
+
+    #[test]
+    fn pick_runtime_without_php_never_names_php() {
+        let e = pick_runtime(&py(), None, None, &[], None).unwrap_err();
+        assert_eq!(e.code, ErrorCode::RuntimeMissing);
+        assert!(!e.message.contains("PHP"), "{}", e.message);
+        assert_eq!(e.hint.as_deref(), Some("yard runtime install py"));
     }
 }

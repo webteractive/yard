@@ -9,7 +9,7 @@
 //! restored from a backup) is noticed by the periodic scan through [`Installed`].
 
 use crate::managed::{SiteFile, set_site_runtime, site_file};
-use crate::runtimes::{installed, php_full, resolve_at};
+use crate::runtimes::{php_full, resolve_at};
 use std::collections::BTreeMap;
 use std::path::Path;
 use toml_edit::value;
@@ -57,7 +57,7 @@ pub fn installed_now(paths: &Paths, runtimes: &Runtimes, brew: &Brew, home: &Pat
         runtimes: runtimes
             .iter()
             .filter(|r| r.kind() == RuntimeKind::Recipe)
-            .map(|r| (r.key().to_string(), versions(paths, r.key())))
+            .map(|r| (r.key().to_string(), versions(paths, r.recipe())))
             .collect(),
     }
 }
@@ -72,7 +72,7 @@ pub fn unnamed(
     runtimes
         .iter()
         .filter(|r| r.kind() == RuntimeKind::Recipe && !yard.runtime_defaults.contains_key(r.key()))
-        .map(|r| (r.key().to_string(), fill_candidate(r.recipe(), &versions(paths, r.key()))))
+        .map(|r| (r.key().to_string(), fill_candidate(r.recipe(), &versions(paths, r.recipe()))))
         .collect()
 }
 
@@ -101,7 +101,7 @@ pub fn fill(paths: &Paths, runtimes: &Runtimes, brew: &Brew) -> Vec<Written> {
         if yard.runtime_defaults.contains_key(key) {
             continue;
         }
-        let Some(v) = fill_candidate(rt.recipe(), &versions(paths, key)) else { continue };
+        let Some(v) = fill_candidate(rt.recipe(), &versions(paths, rt.recipe())) else { continue };
         let line = format!("[runtimes.{key}] default");
         if let Some(w) = write_default(paths, &["runtimes", key, "default"], key, &line, &v.to_string())
             && let Ok(spec) = VersionSpec::parse(&w.version)
@@ -137,8 +137,8 @@ fn node_candidate(paths: &Paths) -> Option<String> {
         .map(|v| v.to_string())
 }
 
-fn versions(paths: &Paths, key: &str) -> Vec<RuntimeVersion> {
-    installed(paths, key).into_iter().map(|(v, _)| v).collect()
+fn versions(paths: &Paths, recipe: &RuntimeRecipe) -> Vec<RuntimeVersion> {
+    crate::runtimes::versions(paths, recipe)
 }
 
 /// Sets `keys` in `yard.toml` to `version` unless something is there already (written by a
@@ -211,7 +211,7 @@ pub fn unfit(
     default: Option<&VersionSpec>,
 ) -> Vec<yard_proto::UnfitSite> {
     let (Ok((yard, _)), Ok(sites)) = (load_yard(paths), load_sites(paths)) else { return vec![] };
-    let installed = versions(paths, &recipe.key);
+    let installed = versions(paths, recipe);
     let key = &recipe.key;
     let mut out = vec![];
     for site in unpinned(paths, brew, recipe, &yard, &sites) {
@@ -252,7 +252,7 @@ fn pin_old_sites(
     yard: &YardConfig,
     sites: &SitesConfig,
 ) -> Vec<Written> {
-    let installed = versions(paths, &recipe.key);
+    let installed = versions(paths, recipe);
     if installed.is_empty() {
         return vec![];
     }

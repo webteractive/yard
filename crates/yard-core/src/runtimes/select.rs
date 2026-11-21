@@ -3,12 +3,13 @@
 //! their own pin, the generated `.yard-install.toml`, and getcomposer.org's index.
 
 use super::recipe::RuntimeRecipe;
-use super::recipe::SourceDef;
+use super::recipe::{SourceDef, VersionEntry};
 use super::version::{RuntimeVersion, VersionSpec, pick};
 use crate::{Paths, PhpVersion};
 use serde::Deserialize;
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use yard_proto::{ErrorCode, YardError};
 
 /// `.yard-install.toml`: what an install checked, written by yardd into the version's root.
 /// A version directory without one that names it is not installed.
@@ -65,27 +66,79 @@ impl InstallRecord {
     }
 }
 
-/// The installed versions of runtime `key`, oldest first: each directory of
-/// `installs/<key>/` named as a version whose `.yard-install.toml` parses and names that
-/// version. A stage, a hand-made directory or a half-deleted one is not installed, so a
-/// shim never runs a program Yard did not check. `list` gives a directory's entry names
-/// (none when it is missing); `read` a file's text.
+/// One installed version of a runtime and its `{home}`: a download Yard checked
+/// (`installs/<key>/<v>/`, with the record it wrote) or a `path` the user installed (no record).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Installed {
+    pub version: RuntimeVersion,
+    pub home: PathBuf,
+    pub record: Option<InstallRecord>,
+}
+
+/// Refuses a path in another tool's folder (runtimes spec §6): Herd's, DBngin's and
+/// Postgres.app's, as engine recipes do, and other version managers' installs, which are
+/// theirs as nvm's are for Node. `home` is the user's home directory.
+pub fn runtime_path_allowed(path: &Path, home: &Path) -> Result<(), YardError> {
+    crate::services::engines::recipe::path_allowed(path, home)?;
+    let theirs = [
+        home.join(".nvm"),
+        home.join(".pyenv"),
+        home.join(".local/share/mise"),
+        home.join(".asdf"),
+        home.join(".local/share/fnm"),
+        home.join("Library/Application Support/fnm"),
+    ];
+    match theirs.iter().find(|dir| path.starts_with(dir)) {
+        Some(dir) => Err(YardError::new(
+            ErrorCode::PathNotAllowed,
+            format!("Yard will not run {}: it is in {}, another tool's", path.display(), dir.display()),
+        )
+        .with_hint("install it somewhere of your own, or use a download version")),
+        None => Ok(()),
+    }
+}
+
+/// The installed versions of `recipe`, oldest first, as the shims see them. A download is
+/// each directory of `installs/<key>/` named as a version whose `.yard-install.toml` parses
+/// and names that version: a stage, a hand-made directory or a half-deleted one is not
+/// installed, so a shim never runs a program Yard did not check. A `path` version counts
+/// while `canonical` finds it (`None`: nothing there) and neither the path as written nor
+/// where it leads is another tool's ([`runtime_path_allowed`]), so a symlink into `~/.pyenv`
+/// is refused too. `list` gives a directory's entry names (none when it is missing); `read`
+/// a file's text; `home` is the user's home directory.
 pub fn installed(
     paths: &Paths,
-    key: &str,
+    recipe: &RuntimeRecipe,
+    home: &Path,
     list: &dyn Fn(&Path) -> Vec<String>,
     read: &dyn Fn(&Path) -> Option<String>,
-) -> Vec<(RuntimeVersion, InstallRecord)> {
-    let mut out: Vec<_> = list(&paths.installs_dir().join(key))
+    canonical: &dyn Fn(&Path) -> Option<PathBuf>,
+) -> Vec<Installed> {
+    let key = &recipe.key;
+    let mut out: Vec<Installed> = list(&paths.installs_dir().join(key))
         .into_iter()
         .filter(|name| !name.starts_with('.'))
         .filter_map(|name| {
             let version: RuntimeVersion = name.parse().ok()?;
             let record = InstallRecord::parse(&read(&paths.install_record(key, &name))?)?;
-            (record.version.to_string() == version.to_string()).then_some((version, record))
+            (record.version.to_string() == version.to_string()).then(|| Installed {
+                home: paths.install_root(key, &name),
+                version,
+                record: Some(record),
+            })
         })
         .collect();
-    out.sort_by(|a, b| a.0.cmp(&b.0));
+    for (version, entry) in &recipe.versions {
+        let VersionEntry::Path(path) = entry else { continue };
+        if out.iter().any(|i| &i.version == version) {
+            continue;
+        }
+        let Some(real) = canonical(path) else { continue };
+        if runtime_path_allowed(path, home).is_ok() && runtime_path_allowed(&real, home).is_ok() {
+            out.push(Installed { version: version.clone(), home: path.clone(), record: None });
+        }
+    }
+    out.sort_by(|a, b| a.version.cmp(&b.version));
     out
 }
 
@@ -339,9 +392,9 @@ mod tests {
             ["2.2.32", "2.11.2", "2.10.0", ".stage-1-0", "junk"].map(String::from).to_vec()
         };
         let read = |p: &Path| files.get(p).cloned();
-        let got = installed(&paths, "composer", &list, &read);
+        let got = installed(&paths, &composer(), Path::new("/h"), &list, &read, &|_| None);
         assert_eq!(got.len(), 1);
-        assert_eq!(got[0].0, v("2.2.32"));
+        assert_eq!(got[0].version, v("2.2.32"));
     }
 
     #[test]
@@ -383,5 +436,50 @@ mod tests {
         assert!(parse_sha256sum("abc  composer.phar").is_err());
         assert!(parse_sha256sum("").is_err());
         assert!(parse_sha256sum(&format!("{hash}x  composer.phar")).is_err());
+    }
+
+    #[test]
+    fn a_path_version_counts_while_it_exists_and_is_allowed() {
+        let text = "schema = 1\nkey = \"py\"\nname = \"Python\"\n\n[shims.py]\nexec = [\"{home}/bin/python3\"]\n\n[versions.\"3.9\"]\npath = \"/usr\"\n\n[versions.\"3.12\"]\npath = \"/opt/py\"\n";
+        let file = std::path::PathBuf::from("/h/.yard/runtimes/py.toml");
+        let r = crate::runtimes::recipe::parse_runtime_recipe(
+            text,
+            &file,
+            crate::runtimes::Origin::User(file.clone()),
+            &crate::services::engines::LoadOptions::default(),
+        )
+        .unwrap();
+        let paths = Paths::new("/h/.yard");
+        let home = Path::new("/h");
+        let canonical = |p: &Path| match p.to_str() {
+            Some("/usr") => Some(p.to_path_buf()),
+            Some("/opt/py") => Some(std::path::PathBuf::from("/h/.pyenv/versions/3.12")),
+            _ => None,
+        };
+        let got = installed(&paths, &r, home, &|_| vec![], &|_| None, &canonical);
+        assert_eq!(got.len(), 1, "{got:?}");
+        assert_eq!(got[0].version, v("3.9"));
+        assert_eq!(got[0].home, Path::new("/usr"));
+        assert!(got[0].record.is_none());
+        assert!(runtime_path_allowed(Path::new("/h/.asdf/installs/x"), home).is_err());
+        assert!(runtime_path_allowed(Path::new("/h/Library/Application Support/fnm/x"), home).is_err());
+        assert!(runtime_path_allowed(Path::new("/opt/homebrew/opt/python@3.12"), home).is_ok());
+    }
+
+    #[test]
+    fn a_download_install_keeps_its_install_root_as_home() {
+        let paths = Paths::new("/r");
+        let r = composer();
+        let list = |d: &Path| {
+            if d == Path::new("/r/installs/composer") { vec!["2.2.32".to_string()] } else { vec![] }
+        };
+        let read = |p: &Path| {
+            (p == Path::new("/r/installs/composer/2.2.32/.yard-install.toml"))
+                .then(|| record("2.2.32").render())
+        };
+        let got = installed(&paths, &r, Path::new("/h"), &list, &read, &|_| None);
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].home, Path::new("/r/installs/composer/2.2.32"));
+        assert!(got[0].record.is_some());
     }
 }

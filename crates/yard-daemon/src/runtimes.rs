@@ -12,10 +12,10 @@ use yard_core::project::{FileKind, ProjectFile};
 use yard_core::runtimes::recipe::{IndexDef, RuntimeRecipe, SourceDef, VersionEntry, expand_version};
 use yard_core::runtimes::resolve::{PinSource, failed_source, pin_file_version, resolve_pin, uses_runtime};
 use yard_core::runtimes::select::{
-    InstallRecord, composer_channel, composer_channels, fill_candidate, fitting, index_version, needs_pin,
-    offer_spec, parse_sha256sum, requires_php,
+    InstallRecord, Installed, composer_channel, composer_channels, fill_candidate, fitting, index_version,
+    needs_pin, offer_spec, parse_sha256sum, requires_php,
 };
-use yard_core::runtimes::shim::{Pick, pick_composer};
+use yard_core::runtimes::shim::{Pick, pick_runtime};
 use yard_core::runtimes::version::{RuntimeVersion, VersionSpec, pick};
 use yard_core::runtimes::{RuntimeKind, Runtimes};
 use yard_core::services::engines::LoadOptions;
@@ -34,9 +34,24 @@ fn list_dir(dir: &Path) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// The installed versions of runtime `key`, oldest first, as the shims see them.
-pub fn installed(paths: &Paths, key: &str) -> Vec<(RuntimeVersion, InstallRecord)> {
-    yard_core::runtimes::select::installed(paths, key, &list_dir, &|p| std::fs::read_to_string(p).ok())
+/// The installed versions of `recipe`, oldest first, as the shims see them: its downloads
+/// and the `path` versions that exist and are allowed (runtimes spec §6). The folders a path
+/// may not be in are under `$HOME`, which the LaunchAgent always has.
+pub fn installed(paths: &Paths, recipe: &RuntimeRecipe) -> Vec<Installed> {
+    let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
+    yard_core::runtimes::select::installed(
+        paths,
+        recipe,
+        &home,
+        &list_dir,
+        &|p| std::fs::read_to_string(p).ok(),
+        &|p| std::fs::canonicalize(p).ok(),
+    )
+}
+
+/// The installed versions of `recipe`, oldest first.
+pub fn versions(paths: &Paths, recipe: &RuntimeRecipe) -> Vec<RuntimeVersion> {
+    installed(paths, recipe).into_iter().map(|i| i.version).collect()
 }
 
 fn protocols(opts: &LoadOptions) -> &'static str {
@@ -183,13 +198,13 @@ pub async fn install(
     spec: VersionSpec,
     opts: &LoadOptions,
 ) -> Result<RuntimeVersion, YardError> {
-    let have = installed(paths, &recipe.key);
-    if spec.is_exact() && have.iter().any(|(v, _)| v.prefix_matches(&spec)) {
+    let have = versions(paths, recipe);
+    if spec.is_exact() && have.iter().any(|v| v.prefix_matches(&spec)) {
         job.line(format!("{} {spec} is installed", recipe.name));
         return Ok(RuntimeVersion(spec.parts.clone()));
     }
     let (version, url, sha256) = resolve_install(job, recipe, &spec, opts).await?;
-    if have.iter().any(|(v, _)| *v == version) {
+    if have.contains(&version) {
         job.line(format!("{} {version} is installed", recipe.name));
         return Ok(version);
     }
@@ -290,8 +305,7 @@ pub fn in_use(
     sites: &[SiteInfo],
     default: Option<&VersionSpec>,
 ) -> Result<(), YardError> {
-    let others: Vec<RuntimeVersion> =
-        installed(paths, &recipe.key).into_iter().map(|(iv, _)| iv).filter(|iv| iv != v).collect();
+    let others: Vec<RuntimeVersion> = versions(paths, recipe).into_iter().filter(|iv| iv != v).collect();
     let alone = |spec: &VersionSpec| v.prefix_matches(spec) && pick(spec, &others).is_none();
     for site in sites {
         for rt in site.runtimes.iter().filter(|rt| rt.key == recipe.key) {
@@ -361,7 +375,7 @@ pub async fn uninstall(
             format!("{} {v} is {}, which Yard did not install", recipe.name, p.display()),
         ));
     }
-    if !installed(paths, &recipe.key).iter().any(|(iv, _)| iv == v) {
+    if !versions(paths, recipe).contains(v) {
         return Err(YardError::new(
             ErrorCode::RuntimeMissing,
             format!("{} {v} is not installed", recipe.name),
@@ -389,7 +403,7 @@ pub fn brew_composer_runs(
     php_full: &RuntimeVersion,
 ) -> bool {
     let picked =
-        pick_composer(recipe, None, php_full, "", &installed(paths, &recipe.key), brew_composer(brew), paths);
+        pick_runtime(recipe, None, Some((php_full, "")), &installed(paths, recipe), brew_composer(brew));
     matches!(picked, Ok(Pick::BrewComposer(_)))
 }
 
@@ -527,8 +541,8 @@ pub fn fill_runtimes(
                     if !uses_runtime(&source, &root, has_uses) {
                         continue;
                     }
-                    let installs = installed(paths, &recipe.key);
-                    let versions: Vec<RuntimeVersion> = installs.iter().map(|(v, _)| v.clone()).collect();
+                    let installs = installed(paths, recipe);
+                    let versions: Vec<RuntimeVersion> = installs.iter().map(|i| i.version.clone()).collect();
                     let Some((spec, source)) = spec_for(recipe, pin.clone(), &yard, &versions, &php_full)
                     else {
                         continue;
@@ -537,15 +551,9 @@ pub fn fill_runtimes(
                     // yard.toml's default counts as a pin where the site's PHP runs it.
                     let has_own_pin = pin.is_some();
                     let pin = pin_or_default(recipe, pin, &yard, &versions, &php_full);
-                    let picked = pick_composer(
-                        recipe,
-                        pin,
-                        &php_full,
-                        &format!("site {}", site.name),
-                        &installs,
-                        None,
-                        paths,
-                    );
+                    let php_from = format!("site {}", site.name);
+                    let picked =
+                        pick_runtime(recipe, pin, Some((&php_full, php_from.as_str())), &installs, None);
                     // A committed `.yard` that needs its own pin is the user's to edit: say which
                     // line (explicit-defaults spec §2.1). Yard pins any other site itself.
                     let committed = site.project_file_kind == Some(yard_proto::ProjectFileKind::Project);

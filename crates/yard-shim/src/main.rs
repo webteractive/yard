@@ -26,8 +26,8 @@ use yard_core::php::full_version;
 use yard_core::project::ProjectFile;
 use yard_core::runtimes::Runtimes;
 use yard_core::runtimes::resolve::{PinSource, pin_file_version, resolve_pin};
-use yard_core::runtimes::select::{installed as runtime_installed, php_full_or_zero};
-use yard_core::runtimes::shim::{Pick, pick_composer, recipe_command, refused};
+use yard_core::runtimes::select::{Installed, installed as runtime_installed, php_full_or_zero};
+use yard_core::runtimes::shim::{Pick, pick_runtime, recipe_command, refused};
 use yard_core::runtimes::version::RuntimeVersion;
 use yard_core::services::sleep::lists_site;
 use yard_core::shim::{
@@ -230,6 +230,11 @@ impl Php {
     }
 }
 
+/// The user's home directory, for the folders a `path` version may not be in.
+fn user_home() -> PathBuf {
+    std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default()
+}
+
 fn debug() -> bool {
     std::env::var_os("YARD_SHIM_DEBUG").is_some_and(|d| d == "1")
 }
@@ -268,20 +273,16 @@ fn run_composer(args: Vec<OsString>) -> Result<Infallible, YardError> {
     )?
     .or_else(|| php.yard.runtime_defaults.get("composer").map(|s| (s.clone(), PinSource::Default)));
     let read = |p: &Path| read_small(p).and_then(Result::ok);
-    let installs = runtime_installed(&php.paths, "composer", &list_dir, &read);
+    let installs = runtime_installed(&php.paths, recipe, &user_home(), &list_dir, &read, &|p| {
+        std::fs::canonicalize(p).ok()
+    });
     let brew_composer = Some(php.brew.prefix.join("bin/composer")).filter(|p| p.exists());
     let full = php.full();
     let php_cmd = php.command("php")?;
-    let picked = pick_composer(
-        recipe,
-        pin.clone(),
-        &full,
-        &php.source.to_string(),
-        &installs,
-        brew_composer,
-        &php.paths,
-    )
-    .map_err(|e| committed_pin_hint(e, recipe, &pin, &php.source, &installs, &full));
+    let php_from = php.source.to_string();
+    let picked =
+        pick_runtime(recipe, pin.clone(), Some((&full, php_from.as_str())), &installs, brew_composer)
+            .map_err(|e| committed_pin_hint(e, recipe, &pin, &php.source, &installs, &full));
     let (program, pre, env) = match unless_broken(picked, &php.broken)? {
         Pick::Run(v, home) => {
             if debug() {
@@ -313,14 +314,14 @@ fn committed_pin_hint(
     recipe: &yard_core::runtimes::recipe::RuntimeRecipe,
     pin: &Option<(yard_core::runtimes::version::VersionSpec, PinSource)>,
     source: &Source,
-    installs: &[(yard_core::runtimes::version::RuntimeVersion, yard_core::runtimes::select::InstallRecord)],
+    installs: &[Installed],
     full: &yard_core::runtimes::version::RuntimeVersion,
 ) -> YardError {
     let (Source::Project(file), Some((_, PinSource::Default)) | None) = (source, pin) else { return e };
     if !matches!(e.code, ErrorCode::InvalidArgument | ErrorCode::RuntimeMissing) {
         return e;
     }
-    let versions: Vec<_> = installs.iter().map(|(v, _)| v.clone()).collect();
+    let versions: Vec<_> = installs.iter().map(|i| i.version.clone()).collect();
     let fit = yard_core::runtimes::select::fitting(recipe, &versions, full)
         .map(|v| v.to_string())
         .or_else(|| yard_core::runtimes::select::offer_spec(recipe, full, true).map(|s| s.to_string()));

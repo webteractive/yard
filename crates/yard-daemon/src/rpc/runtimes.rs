@@ -6,7 +6,7 @@ use super::handlers::{directory, reconcile, site, snapshot, snapshot_of};
 use super::{node, php};
 use crate::daemon::Context;
 use crate::jobs::JobCtx;
-use crate::runtimes::{fill_runtimes, in_use, installed, php_full, resolve_at, spec_for, unknown};
+use crate::runtimes::{fill_runtimes, in_use, php_full, resolve_at, spec_for, unknown};
 use std::path::Path;
 use std::sync::Arc;
 use toml_edit::value;
@@ -39,7 +39,7 @@ fn spec_arg(spec: &str, key: &str) -> Result<VersionSpec, YardError> {
 }
 
 fn versions(ctx: &Context, key: &str) -> Vec<RuntimeVersion> {
-    installed(&ctx.paths, key).into_iter().map(|(v, _)| v).collect()
+    ctx.runtimes.get(key).map(|rt| crate::runtimes::versions(&ctx.paths, rt.recipe())).unwrap_or_default()
 }
 
 pub(super) async fn list_all(ctx: &Context) -> Result<RuntimesList, YardError> {

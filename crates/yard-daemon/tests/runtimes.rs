@@ -107,10 +107,11 @@ async fn installs_a_channel_from_the_index() {
     assert_eq!(error, None, "{lines:?}");
     let root = f.paths.install_root("composer", "2.2.32");
     assert!(root.join("composer.phar").is_file());
-    let got = runtimes::installed(&f.paths, "composer");
+    let got = runtimes::installed(&f.paths, &recipe(&f, "versions"));
     assert_eq!(got.len(), 1);
-    assert_eq!(got[0].1.requires_php, None);
-    assert_eq!(got[0].1.sha256, f.hashes["2.2.32"]);
+    let record = got[0].record.as_ref().unwrap();
+    assert_eq!(record.requires_php, None);
+    assert_eq!(record.sha256, f.hashes["2.2.32"]);
     assert!(lines.iter().any(|l| l == "Installed Composer 2.2.32"), "{lines:?}");
 }
 
@@ -141,9 +142,10 @@ async fn installs_the_current_line_with_its_requirement() {
     let f = fixture();
     let (lines, error) = install(&f, &recipe(&f, "versions"), "2").await;
     assert_eq!(error, None, "{lines:?}");
-    let got = runtimes::installed(&f.paths, "composer");
-    assert_eq!(got[0].0.to_string(), "2.11.2");
-    assert_eq!(got[0].1.requires_php.as_ref().map(ToString::to_string).as_deref(), Some("7.2.5"));
+    let got = runtimes::installed(&f.paths, &recipe(&f, "versions"));
+    assert_eq!(got[0].version.to_string(), "2.11.2");
+    let needs = got[0].record.as_ref().and_then(|r| r.requires_php.as_ref()).map(ToString::to_string);
+    assert_eq!(needs.as_deref(), Some("7.2.5"));
     // An exact version the index does not list comes by the URL template.
     let (lines, error) = install(&f, &recipe(&f, "versions"), "2.11.3").await;
     assert_eq!(error, None, "{lines:?}");

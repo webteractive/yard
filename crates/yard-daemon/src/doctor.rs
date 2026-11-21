@@ -718,7 +718,7 @@ fn not_exact_checks(
         let Some(rt) = runtimes.get(key) else { continue };
         let line = format!("[runtimes.{key}] default = \"{spec}\"");
         let id = format!("runtime-default-not-exact:{key}");
-        let versions: Vec<_> = crate::runtimes::installed(paths, key).into_iter().map(|(v, _)| v).collect();
+        let versions = crate::runtimes::versions(paths, rt.recipe());
         checks.push(match yard_core::runtimes::version::pick(spec, &versions) {
             Some(v) => warn(
                 &id,
@@ -745,7 +745,7 @@ fn insecure_checks(paths: &Paths, runtimes: &yard_core::runtimes::Runtimes) -> V
     let mut checks = vec![];
     for rt in runtimes.iter() {
         let recipe = rt.recipe();
-        for (v, _) in crate::runtimes::installed(paths, &recipe.key) {
+        for v in crate::runtimes::versions(paths, recipe) {
             let Some(flaw) = recipe.insecure_for(&v) else { continue };
             checks.push(warn(
                 &format!("{}-insecure:{v}", recipe.key),
@@ -842,7 +842,9 @@ fn runtime_checks(
 /// the sites (`on_brew`) it runs for.
 fn composer_brew(paths: &Paths, brew: &Brew, on_brew: &[String]) -> Option<Check> {
     if crate::runtimes::brew_composer(brew).is_none()
-        || !crate::runtimes::installed(paths, "composer").is_empty()
+        || crate::runtimes::registry()
+            .get("composer")
+            .is_some_and(|rt| !crate::runtimes::installed(paths, rt.recipe()).is_empty())
     {
         return None;
     }
