@@ -8,6 +8,7 @@
 //! Node shim `exec`s the version fnm installed into Yard's `node/`, and never runs fnm or
 //! downloads anything. Neither PATH reaches Herd's `php` or `node`.
 
+use std::collections::BTreeMap;
 use std::convert::Infallible;
 use std::ffi::OsString;
 use std::io::{Read, Write};
@@ -24,15 +25,17 @@ use yard_core::node::{LtsMap, install_hint, installed, pick};
 use yard_core::php::BuildKind;
 use yard_core::php::full_version;
 use yard_core::project::ProjectFile;
-use yard_core::runtimes::Runtimes;
+use yard_core::runtimes::recipe::{RunsOn, RuntimeRecipe, parse_runtime_recipe};
 use yard_core::runtimes::resolve::{PinSource, pin_file_version, resolve_pin};
 use yard_core::runtimes::select::{Installed, installed as runtime_installed, php_full_or_zero};
 use yard_core::runtimes::shim::{Pick, pick_runtime, recipe_command, refused};
 use yard_core::runtimes::version::RuntimeVersion;
+use yard_core::runtimes::{Origin, Runtimes};
+use yard_core::services::engines::LoadOptions;
 use yard_core::services::sleep::lists_site;
 use yard_core::shim::{
-    NODE_SHIMS, ShimCommand, Source, WAKE_SHIMS, command, node_command, resolve_node, resolve_version,
-    site_at,
+    NODE_SHIMS, PHP_SHIMS, ShimCommand, Source, WAKE_SHIMS, command, node_command, resolve_node,
+    resolve_version, site_at,
 };
 use yard_core::{Paths, PhpBuild};
 use yard_proto::{ErrorCode, YardError};
@@ -98,6 +101,9 @@ fn run(name: &str, args: Vec<OsString>) -> Result<Infallible, YardError> {
     }
     if name == "composer" {
         return run_composer(args);
+    }
+    if !PHP_SHIMS.contains(&name) {
+        return run_recipe(name, args);
     }
     let php = Php::resolve(name)?;
     let (program, pre, env) = php.command(name)?;
@@ -248,7 +254,8 @@ fn list_dir(dir: &Path) -> Vec<String> {
 /// `composer`: the Composer the project's PHP can run, from Yard's installs (runtimes spec
 /// §9), run under that PHP. `self-update` is refused, since the phar is Yard's.
 fn run_composer(args: Vec<OsString>) -> Result<Infallible, YardError> {
-    let runtimes = Runtimes::carried();
+    let paths = Paths::from_env()?;
+    let runtimes = Runtimes::with_user(user_composer(&paths).into_iter().collect(), &mut BTreeMap::new());
     let runtime =
         runtimes.get("composer").ok_or_else(|| YardError::new(ErrorCode::Internal, "no Composer recipe"))?;
     let recipe = runtime.recipe();
@@ -294,7 +301,7 @@ fn run_composer(args: Vec<OsString>) -> Result<Infallible, YardError> {
                 eprintln!("yard-shim: composer runs Composer {v} ({spec} from {from}) on PHP {full}");
             }
             let inherited = std::env::var_os("PATH").unwrap_or_default();
-            recipe_command(recipe, "composer", &home, &v, Some(&php_cmd), &php.paths, &inherited)?
+            recipe_command(recipe, "composer", &home, &v, Some(&php_cmd), None, &php.paths, &inherited)?
         }
         Pick::BrewComposer(phar) => {
             eprintln!("yard: using brew's composer; yard runtime install composer for per-project versions");
@@ -303,6 +310,112 @@ fn run_composer(args: Vec<OsString>) -> Result<Infallible, YardError> {
         }
     };
     php.wake_if(runtime.wakes("composer"))?;
+    exec(&program, pre, args, env)
+}
+
+/// The user's `runtimes/composer.toml`, which replaces the carried recipe (runtimes spec §4):
+/// `None` when there is none, or when it does not load, which is said in one line on stderr
+/// before the carried recipe runs instead (§5.3).
+fn user_composer(paths: &Paths) -> Option<Result<RuntimeRecipe, yard_core::runtimes::recipe::RecipeError>> {
+    let file = paths.runtimes_dir().join("composer.toml");
+    let parsed = match read_small(&file)? {
+        Ok(text) => parse_runtime_recipe(&text, &file, Origin::User(file.clone()), &LoadOptions::default()),
+        Err(e) => Err(yard_core::runtimes::recipe::RecipeError {
+            file: file.clone(),
+            line: None,
+            message: e.message,
+        }),
+    };
+    match parsed {
+        Ok(recipe) => Some(Ok(recipe)),
+        Err(e) => {
+            eprintln!("yard: {}; using Yard's own Composer recipe", e.to_yard_error().message);
+            None
+        }
+    }
+}
+
+/// A shim no carried runtime owns: the user recipe in `runtimes/` that defines it (runtimes
+/// spec §5.3, §8). Its version comes from §7's walk (`.yard`'s `[runtimes]`, the site's
+/// setting, the recipe's pin files) or `yard.toml`'s default; a `runs_on` runtime gets the
+/// project's PHP or Node. The shim never downloads: a missing version names its install.
+fn run_recipe(name: &str, args: Vec<OsString>) -> Result<Infallible, YardError> {
+    let paths = Paths::from_env()?;
+    let user = yard_core::runtimes::user::read(&paths, &list_dir, &read_small, &LoadOptions::default());
+    let runtimes = Runtimes::with_user(user, &mut BTreeMap::new());
+    let Some(runtime) = runtimes.by_shim(name).cloned() else {
+        let own = runtimes.errors().iter().find(|e| e.file.file_stem().is_some_and(|s| s == name));
+        return Err(match own {
+            Some(e) => e.to_yard_error(),
+            None => YardError::new(ErrorCode::RuntimeUnknown, format!("no runtime recipe defines {name}"))
+                .with_hint("yard runtimes"),
+        });
+    };
+    let recipe = runtime.recipe();
+    let key = recipe.key.clone();
+    if let Some(refuse) = recipe.shims.get(name).and_then(|def| refused(def, &args)) {
+        return Err(YardError::new(
+            ErrorCode::InvalidArgument,
+            format!("{name} {} is managed by Yard", refuse.args.join(" ")),
+        )
+        .with_hint(refuse.hint.clone()));
+    }
+    let (yard, broken) = shim_yard(&paths)?;
+    let sites = load_sites(&paths).unwrap_or_else(|e| {
+        eprintln!("yard: {}; ignoring site settings", e.message);
+        SitesConfig::default()
+    });
+    let cwd = std::env::current_dir().map_err(|e| {
+        YardError::new(ErrorCode::InvalidArgument, format!("cannot read the current directory: {e}"))
+            .with_hint("cd into an existing directory")
+    })?;
+    let pin = resolve_pin(
+        &cwd,
+        &recipe.pin_files,
+        &sites,
+        &paths,
+        &read_small,
+        &canonical,
+        &|f: &ProjectFile| f.runtimes.get(&key).cloned(),
+        &|s: &SiteEntry| s.runtimes.get(&key).cloned(),
+        &pin_file_version,
+    )?
+    .or_else(|| yard.runtime_defaults.get(&key).map(|s| (s.clone(), PinSource::Default)));
+    let read = |p: &Path| read_small(p).and_then(Result::ok);
+    let installs =
+        runtime_installed(&paths, recipe, &user_home(), &list_dir, &read, &|p| std::fs::canonicalize(p).ok());
+    let php = match recipe.runs_on {
+        Some(RunsOn::Php) => Some(Php::resolve(name)?),
+        _ => None,
+    };
+    let php_cmd = php.as_ref().map(|p| p.command("php")).transpose()?;
+    let php_full = php.as_ref().map(Php::full);
+    let php_from = php.as_ref().map(|p| p.source.to_string()).unwrap_or_default();
+    let node = match recipe.runs_on {
+        Some(RunsOn::Node) => Some(node_for(&paths, &yard, &broken, &sites, &cwd)?.1),
+        _ => None,
+    };
+    let picked =
+        pick_runtime(recipe, pin.clone(), php_full.as_ref().map(|f| (f, php_from.as_str())), &installs, None);
+    let Pick::Run(v, home) = unless_broken(picked, &broken)? else {
+        return Err(YardError::internal(format!("{} picked no version", recipe.name)));
+    };
+    if debug() {
+        let (spec, from) = pin.as_ref().map_or_else(
+            || (String::new(), PinSource::Default.to_string()),
+            |(spec, source)| (spec.to_string(), source.to_string()),
+        );
+        eprintln!("yard-shim: {name} runs {} {v} ({spec} from {from})", recipe.name);
+    }
+    let inherited = std::env::var_os("PATH").unwrap_or_default();
+    let (program, pre, env) =
+        recipe_command(recipe, name, &home, &v, php_cmd.as_ref(), node.as_deref(), &paths, &inherited)?;
+    if runtime.wakes(name)
+        && let Some(site) = site_at(&cwd, &sites, &canonical)
+        && read_small(&paths.sleeping_file()).and_then(Result::ok).is_some_and(|t| lists_site(&t, &site))
+    {
+        wake(&paths, &site)?;
+    }
     exec(&program, pre, args, env)
 }
 
@@ -367,6 +480,29 @@ fn wake(paths: &Paths, site: &str) -> Result<(), YardError> {
             Ok(())
         }
     }
+}
+
+/// The Node a directory runs, as the `node` shim picks it, and its binary: for a recipe with
+/// `runs_on = "node"` (runtimes spec §8).
+fn node_for(
+    paths: &Paths,
+    yard: &YardConfig,
+    broken: &Option<YardError>,
+    sites: &SitesConfig,
+    cwd: &Path,
+) -> Result<(String, PathBuf), YardError> {
+    let (spec, source) =
+        unless_broken(resolve_node(cwd, yard, sites, paths, &read_small, &canonical), broken)?;
+    let lts = read_small(&paths.lts_toml()).and_then(Result::ok).and_then(|t| LtsMap::parse(&t));
+    let lts = lts.unwrap_or_else(LtsMap::builtin);
+    let v =
+        pick(&spec, &installed(&paths.node_versions_dir(), &list_dir, &exists), &lts).ok_or_else(|| {
+            YardError::new(ErrorCode::NodeMissing, format!("Node {spec} is not installed ({source})"))
+                .with_hint(install_hint(&spec))
+        })?;
+    let label = v.to_string();
+    let (program, _, _) = node_command("node", v, paths, &OsString::new(), None, &exists);
+    Ok((label, program))
 }
 
 fn run_node(name: &str, args: Vec<OsString>) -> Result<Infallible, YardError> {

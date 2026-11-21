@@ -206,14 +206,17 @@ pub fn refused<'a>(def: &'a ShimDef, args: &[OsString]) -> Option<&'a Refuse> {
 /// The command shim `shim` of `recipe` runs for `version`, installed at `home`: its `exec`
 /// expanded, then the caller's arguments. With `runs_on = "php"`, `php` is the `php` shim's
 /// command for the project: `{php}` is its program and its `PHPRC` and `PHP_INI_SCAN_DIR`
-/// carry over. PATH is the version's `path` dirs, the PHP keg's `bin`, Yard's `bin`, then
+/// carry over. With `runs_on = "node"`, `node` is the project's Node binary, `{node}`.
+/// PATH is the version's `path` dirs, the PHP keg's or Node's `bin`, Yard's `bin`, then
 /// `inherited` without Herd's directories.
+#[allow(clippy::too_many_arguments)]
 pub fn recipe_command(
     recipe: &RuntimeRecipe,
     shim: &str,
     home: &Path,
     version: &RuntimeVersion,
     php: Option<&ShimCommand>,
+    node: Option<&Path>,
     paths: &Paths,
     inherited: &OsStr,
 ) -> Result<ShimCommand, YardError> {
@@ -228,7 +231,7 @@ pub fn recipe_command(
         cache: &cache,
         root: paths.root(),
         php: php.map(|(program, ..)| program.as_path()),
-        node: None,
+        node,
     };
     let mut words = def.exec.iter().map(|w| expand(w, &vars));
     let program = PathBuf::from(words.next().unwrap_or_default());
@@ -241,6 +244,9 @@ pub fn recipe_command(
     let mut first: Vec<PathBuf> = recipe.path.iter().map(|d| home.join(d)).collect();
     if let Some(keg_bin) = php.and_then(|(program, ..)| program.parent()) {
         first.push(keg_bin.to_path_buf());
+    }
+    if let Some(node_bin) = node.and_then(Path::parent) {
+        first.push(node_bin.to_path_buf());
     }
     first.push(paths.bin_dir());
     let rest: Vec<PathBuf> =
@@ -485,6 +491,7 @@ mod tests {
             &home,
             &v("2.2.32"),
             Some(&php),
+            None,
             &paths,
             inherited.as_ref(),
         )
@@ -499,9 +506,17 @@ mod tests {
             Some("/r/installs/composer/2.2.32/bin:/b/opt/php@7.1/bin:/r/bin:/usr/bin")
         );
         assert!(!get("PATH").unwrap().contains("Herd"));
-        let e =
-            recipe_command(&composer(), "npm", &home, &v("2.2.32"), Some(&php), &paths, inherited.as_ref())
-                .unwrap_err();
+        let e = recipe_command(
+            &composer(),
+            "npm",
+            &home,
+            &v("2.2.32"),
+            Some(&php),
+            None,
+            &paths,
+            inherited.as_ref(),
+        )
+        .unwrap_err();
         assert_eq!(e.code, ErrorCode::InvalidArgument);
     }
 

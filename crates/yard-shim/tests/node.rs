@@ -174,3 +174,14 @@ fn an_lts_star_hint_can_be_pasted_into_zsh() {
     let err = String::from_utf8_lossy(&out.stderr);
     assert!(err.ends_with("  hint: yard node install 'lts/*'\n"), "{err}");
 }
+
+#[test]
+fn node_never_reads_user_recipes() {
+    let s = setup();
+    std::fs::create_dir_all(s.root.join("runtimes")).unwrap();
+    let fifo = s.root.join("runtimes/bun.toml");
+    assert!(Command::new("/usr/bin/mkfifo").arg(&fifo).status().unwrap().success());
+    let out = run(&s, "node", &["-v"], &[]);
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(!String::from_utf8_lossy(&out.stderr).contains("bun.toml"));
+}

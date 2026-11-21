@@ -687,3 +687,56 @@ fn composer_in_an_unpinned_old_project_names_the_pin() {
     let line = format!("hint: add [runtimes] composer = \"2.2.32\" to {}", s.project.join(".yard").display());
     assert!(stderr.contains(&line), "{stderr}");
 }
+
+#[test]
+fn a_broken_composer_recipe_falls_back() {
+    let s = setup();
+    let home = put_composer(&s, "2.2.32", true);
+    pin_composer(&s, "2.2.32");
+    std::fs::create_dir_all(s.root.join("runtimes")).unwrap();
+    std::fs::write(s.root.join("runtimes/composer.toml"), "schema = 1\nkey = \"composer\"\n").unwrap();
+    let out = run_as(&s, "composer", &["install"]);
+    let (stdout, stderr) = texts(&out);
+    assert!(out.status.success(), "{stderr}");
+    assert!(stderr.contains("composer.toml"), "one line naming the broken recipe: {stderr}");
+    assert_eq!(stderr.lines().filter(|l| l.contains("composer.toml")).count(), 1, "{stderr}");
+    assert!(stdout.contains(&format!("arg:{}", home.join("composer.phar").display())), "{stdout}");
+}
+
+#[test]
+fn php_never_reads_user_recipes() {
+    let s = setup();
+    std::fs::create_dir_all(s.root.join("runtimes")).unwrap();
+    let fifo = s.root.join("runtimes/bun.toml");
+    assert!(Command::new("/usr/bin/mkfifo").arg(&fifo).status().unwrap().success());
+    let link = s.tmp.path().join("shims/php");
+    std::fs::create_dir_all(link.parent().unwrap()).unwrap();
+    let _ = symlink(SHIM, &link);
+    let mut child = Command::new(&link)
+        .arg("-v")
+        .current_dir(s.project.join("app"))
+        .env("YARD_ROOT", &s.root)
+        .env("YARD_BREW_PREFIX", &s.brew)
+        .env("PATH", "/usr/bin:/bin")
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    for _ in 0..100 {
+        if child.try_wait().unwrap().is_some() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    let done = child.try_wait().unwrap();
+    if done.is_none() {
+        let _ = child.kill();
+    }
+    let out = child.wait_with_output().unwrap();
+    assert!(
+        done.is_some_and(|st| st.success()),
+        "php hung or failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(!String::from_utf8_lossy(&out.stderr).contains("bun.toml"));
+}
