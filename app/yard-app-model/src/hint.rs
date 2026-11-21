@@ -15,6 +15,8 @@ pub enum Screen {
     Services(Option<String>),
     Php,
     Node,
+    /// Every runtime, and the recipes that did not load (runtimes spec §13).
+    Runtimes,
     Tunnels,
     Ports,
     Logs(Option<String>),

@@ -110,6 +110,8 @@ pub struct Nav {
     pub logs: Option<Entity<crate::services::logs::LogTail>>,
     /// The Node releases nodejs.org lists, once asked for.
     pub node_available: Option<String>,
+    /// The runtime whose controls the Runtimes screen shows.
+    pub runtime_key: Option<String>,
 }
 
 impl Nav {
@@ -176,6 +178,7 @@ impl AppEnv {
             php_version: None,
             logs: None,
             node_available: None,
+            runtime_key: None,
         });
         let settings = Rc::new(Settings::default());
         let cli = Rc::new(CliRunner::new(

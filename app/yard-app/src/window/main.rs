@@ -58,6 +58,7 @@ pub fn visible_keys(screen: &Screen) -> Vec<ResourceKey> {
         Screen::Services(None) => vec![ResourceKey::Services, ResourceKey::Engines],
         Screen::Php => vec![ResourceKey::Php],
         Screen::Node => vec![ResourceKey::Node],
+        Screen::Runtimes => vec![ResourceKey::Runtimes],
         Screen::Tunnels => vec![ResourceKey::Tunnels, ResourceKey::TunnelDomains, ResourceKey::Sites],
         Screen::Ports => vec![ResourceKey::Ports],
         Screen::Sources => vec![ResourceKey::Sources],
@@ -159,7 +160,7 @@ const SIDEBAR: [(&str, &[Page]); 4] = [
         "Serve",
         &[("Sites", Screen::Sites(None)), ("Services", Screen::Services(None)), ("Tunnels", Screen::Tunnels)],
     ),
-    ("Runtimes", &[("PHP", Screen::Php), ("Node", Screen::Node)]),
+    ("Runtimes", &[("PHP", Screen::Php), ("Node", Screen::Node), ("All runtimes", Screen::Runtimes)]),
     (
         "System",
         &[
@@ -512,6 +513,7 @@ fn shown_on(screen: &Screen, id: &str, services: &[String]) -> bool {
         }
         Screen::Php => prefixed(&["php:"]),
         Screen::Node => prefixed(&["node:"]),
+        Screen::Runtimes => prefixed(&["runtime:"]),
         Screen::Tunnels => prefixed(&["tunnel:", "domain:"]),
         Screen::Ports => prefixed(&["port:"]),
         Screen::Sources => prefixed(&["source:"]),
@@ -651,6 +653,7 @@ fn content(env: &AppEnv, screen: &Screen, window: &mut Window, cx: &mut App) -> 
         Screen::Services(_) => crate::services::services(env, window, cx),
         Screen::Php => crate::screens::php::php(env, window, cx),
         Screen::Node => crate::screens::node::node(env, window, cx),
+        Screen::Runtimes => crate::screens::runtimes::runtimes(env, window, cx),
         Screen::Tunnels => crate::screens::tunnels::tunnels(env, window, cx),
         Screen::Ports => crate::screens::ports::ports(env, window, cx),
         Screen::Logs(_) => crate::screens::logs::logs(env, window, cx),
@@ -1041,6 +1044,7 @@ mod tests {
                 "[Runtimes]",
                 "PHP",
                 "Node",
+                "All runtimes",
                 "[System]",
                 "Ports",
                 "Logs",

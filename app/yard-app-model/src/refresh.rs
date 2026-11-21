@@ -18,6 +18,8 @@ pub enum ResourceKey {
     Ca,
     /// `engines.list` (protocol 2.13): refetched on `engines_changed` and after a job.
     Engines,
+    /// `runtimes.list` (protocol 2.17): refetched on `runtimes_changed`, a reconcile and a job.
+    Runtimes,
     /// `ext.list` for one PHP version.
     Extensions(String),
     /// `sites.info` for one site.
@@ -54,6 +56,7 @@ pub mod invalidation {
         ResourceKey::Node,
         ResourceKey::Tunnels,
         ResourceKey::Ports,
+        ResourceKey::Runtimes,
     ];
 
     /// What a finished job may have changed: the same, plus what only jobs change.
@@ -69,6 +72,7 @@ pub mod invalidation {
         ResourceKey::TunnelDomains,
         ResourceKey::Ca,
         ResourceKey::Engines,
+        ResourceKey::Runtimes,
     ];
 
     /// The table in design §7.2. `services` names the service instances, whose unit changes
@@ -102,6 +106,9 @@ pub mod invalidation {
             Event::TunnelChanged { tunnel } => i.upsert_tunnel = Some((**tunnel).clone()),
             Event::EnginesChanged => {
                 i.keys.insert(ResourceKey::Engines);
+            }
+            Event::RuntimesChanged => {
+                i.keys.insert(ResourceKey::Runtimes);
             }
             Event::JobProgress { .. } | Event::LogLine { .. } | Event::Unknown => {}
         }
@@ -190,7 +197,8 @@ mod tests {
                 ResourceKey::Php,
                 ResourceKey::Node,
                 ResourceKey::Tunnels,
-                ResourceKey::Ports
+                ResourceKey::Ports,
+                ResourceKey::Runtimes
             ])
         );
     }
@@ -278,6 +286,17 @@ mod tests {
             q.finished(k);
         }
         assert_eq!(q.loaded(), set(&[ResourceKey::Sites, ResourceKey::Extensions("8.4".into())]));
+    }
+
+    #[test]
+    fn runtimes_changed_refetches_the_runtimes() {
+        let i = keys(&Event::RuntimesChanged, &HashSet::new());
+        assert!(i.keys.contains(&ResourceKey::Runtimes) && i.keys.len() == 1, "{:?}", i.keys);
+        assert!(
+            keys(&Event::Reconciled { config_error: None }, &HashSet::new())
+                .keys
+                .contains(&ResourceKey::Runtimes)
+        );
     }
 
     #[test]

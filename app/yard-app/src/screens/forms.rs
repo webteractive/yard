@@ -9,7 +9,7 @@ use crate::widgets::form::Form;
 use crate::widgets::text_field::TextField;
 use gpui::{AnyElement, App, Entity, IntoElement, ParentElement, Window};
 use yard_client::api;
-use yard_proto::methods::{NodeInstallParams, TunnelDomainAddParams};
+use yard_proto::methods::{NodeInstallParams, RuntimeInstallParams, TunnelDomainAddParams};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Inline {
@@ -17,6 +17,8 @@ pub enum Inline {
     AddDomain,
     Range,
     NodeInstall,
+    /// Install a version of the runtime the Runtimes screen has selected.
+    RuntimeInstall,
 }
 
 /// Opens `kind`'s sheet.
@@ -121,6 +123,28 @@ pub fn sheet(env: &AppEnv, sheet: &Sheet, _window: &mut Window, cx: &mut App) ->
                             api::NODE_INSTALL,
                             NodeInstallParams { spec: Some(spec.clone()), path: None },
                             format!("Install Node {spec}"),
+                            cx,
+                        );
+                        close(&e, cx);
+                    }
+                },
+            )
+        }
+        Inline::RuntimeInstall => {
+            let key = env.nav.read(cx).runtime_key.clone().unwrap_or_default();
+            let spec = field(env, "runtime:install:spec", "Version to install", "2, 2.2, 1.2.4", cx);
+            let (e, s, k) = (env.clone(), spec.clone(), key.clone());
+            Form::new("sheet:runtime-install", format!("Install {key}")).field(spec).submit(
+                "Install",
+                false,
+                move |_, _, cx| {
+                    if let Some(spec) = value(&s, cx) {
+                        job(
+                            &e,
+                            format!("runtime:{k}:install"),
+                            api::RUNTIME_INSTALL,
+                            RuntimeInstallParams { key: k.clone(), spec: Some(spec.clone()), path: None },
+                            format!("Install {k} {spec}"),
                             cx,
                         );
                         close(&e, cx);

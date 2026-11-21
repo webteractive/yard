@@ -70,6 +70,8 @@ pub struct AppState {
     /// `engines.list`: the Add picker's engines and the recipe errors (protocol 2.13); an older
     /// yardd answers it with an error, and the picker falls back to the fixed list.
     pub engines: Resource<yard_proto::EnginesListResult>,
+    /// `runtimes.list`: every runtime and the recipes that did not load (protocol 2.17).
+    pub runtimes: Resource<yard_proto::RuntimesList>,
     pub extensions: HashMap<String, Resource<Vec<ExtInfo>>>,
     pub site_detail: HashMap<String, Resource<SiteDetail>>,
     /// `db.list` per MySQL or PostgreSQL instance (db spec §10).
@@ -130,6 +132,7 @@ impl AppState {
                 ports: Resource::default(),
                 sources: Resource::default(),
                 ca: Resource::default(),
+                runtimes: Resource::default(),
                 engines: Resource::default(),
                 extensions: HashMap::new(),
                 site_detail: HashMap::new(),
@@ -383,6 +386,7 @@ impl AppState {
             ResourceKey::Sources => (api::SOURCES_LIST.name, Value::Null),
             ResourceKey::Ca => (api::CA_INFO.name, Value::Null),
             ResourceKey::Engines => (api::ENGINES_LIST.name, Value::Null),
+            ResourceKey::Runtimes => (api::RUNTIMES_LIST.name, Value::Null),
             ResourceKey::Extensions(v) => {
                 self.extensions.entry(v.clone()).or_default().loading = true;
                 (api::EXT_LIST.name, json!({"php": v}))
@@ -412,6 +416,7 @@ impl AppState {
             ResourceKey::Sources => self.sources.put(answer),
             ResourceKey::Ca => self.ca.put(answer),
             ResourceKey::Engines => self.engines.put(answer),
+            ResourceKey::Runtimes => self.runtimes.put(answer),
             ResourceKey::Extensions(v) => self.extensions.entry(v.clone()).or_default().put(answer),
             ResourceKey::SiteDetail(n) => self.site_detail.entry(n.clone()).or_default().put(answer),
             ResourceKey::Databases(n) => self.databases.entry(n.clone()).or_default().put(answer),

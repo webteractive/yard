@@ -44,6 +44,15 @@ fn sample(env: &AppEnv, cx: &mut TestAppContext) {
         ]}))
         .ok();
         s.sources.value = serde_json::from_value(json!([{"tap": "shivammathur/php", "tapped": true, "trusted": true, "formulae": []}])).ok();
+        s.runtimes.value = serde_json::from_value(json!({
+            "runtimes": [
+                {"key": "bun", "name": "Bun", "origin": "user", "file": "/Users/me/.yard/runtimes/bun.toml", "shims": ["bun", "bunx"],
+                 "installed": ["1.2.4"], "default": "1.2.4", "kind": "recipe", "listed": ["1.2.4", "1.3.0"]},
+                {"key": "php", "name": "PHP", "origin": "carried", "shims": ["php"], "installed": ["8.4"], "default": "8.4", "kind": "php"}
+            ],
+            "errors": [{"code": "RUNTIME_RECIPE_INVALID", "message": "/Users/me/.yard/runtimes/deno.toml:2: key is empty"}]
+        }))
+        .ok();
     });
 }
 
@@ -57,6 +66,23 @@ async fn draws(cx: &mut TestAppContext, screen: Screen) {
 #[gpui::test]
 async fn php_renders(cx: &mut TestAppContext) {
     draws(cx, super::php::php).await;
+}
+
+#[gpui::test]
+async fn runtimes_render(cx: &mut TestAppContext) {
+    draws(cx, super::runtimes::runtimes).await;
+}
+
+/// The recipes that did not load are listed above the table, with their file and line.
+#[gpui::test]
+async fn runtimes_screen_lists_errors_above_the_table(cx: &mut TestAppContext) {
+    let (_fake, env) = env(cx);
+    sample(&env, cx);
+    let (_v, vcx) = cx.add_window_view(|_, _| Host(env, super::runtimes::runtimes));
+    vcx.run_until_parked();
+    let errors = vcx.debug_bounds("runtimes:errors").expect("the recipe errors are drawn");
+    let table = vcx.debug_bounds("runtimes:table").expect("the table is drawn");
+    assert!(errors.origin.y < table.origin.y, "errors {errors:?} above the table {table:?}");
 }
 
 #[gpui::test]
@@ -127,6 +153,7 @@ fn every_table_column_has_a_title() {
         super::ports::columns(),
         super::tunnels::columns(),
         super::sources::columns(),
+        super::runtimes::columns(),
     ] {
         assert!(columns.iter().all(|c| !c.title.trim().is_empty()), "{columns:?}");
     }

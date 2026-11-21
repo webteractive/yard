@@ -532,6 +532,67 @@ else
 fi
 rm -f "$root/engines/chkecho.toml"
 
+# RT1 (runtimes plan 3 Task 8): a runtime recipe dropped into the root's runtimes/ appears on
+# All runtimes with no restart, and its error once it is broken.
+mkdir -p "$root/runtimes" "$root/chkrt-1.0/bin" "$root/chkrt-1.1/bin"
+chkrt_recipe() {
+  cat <<RECIPE
+schema = 1
+key = "chkrt"
+name = "Chk runtime"
+
+[shims.chkrt]
+exec = ["{home}/bin/chkrt"]
+
+[versions."1.0"]
+path = "$root/chkrt-1.0"
+
+[versions."1.1"]
+path = "$root/chkrt-1.1"
+RECIPE
+}
+chkrt_recipe >"$root/runtimes/chkrt.toml"
+if within 10 sh -c "'$yard_bin' --root '$root' runtimes --json | jq -e 'any(.runtimes[]; .key == \"chkrt\")' >/dev/null"; then
+  ax tab "All runtimes" >/dev/null
+  sleep 1
+  shot runtimes
+  if texts | grep -q "Chk runtime"; then
+    pass "RT1 a recipe dropped into runtimes/ is listed on All runtimes without a restart"
+  else
+    fail "RT1 All runtimes" "no Chk runtime among $(texts | tr '\n' ' ' | head -c 300)"
+  fi
+  printf 'schema = 1\nkey = "chkrt"\nname = \n' >"$root/runtimes/chkrt.toml"
+  sleep 3
+  shown=no
+  for _ in $(seq 1 20); do
+    if texts | grep -q "chkrt.toml:3:"; then shown=yes; break; fi
+    sleep 0.5
+  done
+  if [[ $shown == yes ]]; then
+    pass "RT1 a broken recipe shows its file and line on All runtimes"
+  else
+    fail "RT1 recipe error" "$(texts | grep -i -m1 chkrt || echo none shown)"
+  fi
+  chkrt_recipe >"$root/runtimes/chkrt.toml"
+  # RT2: yardd writes the newest version (1.1) as the default; Make 1.0 default moves it.
+  if within 10 sh -c "'$yard_bin' --root '$root' runtimes --json | jq -e 'any(.runtimes[]; .key == \"chkrt\" and .default == \"1.1\")' >/dev/null"; then
+    ax row chkrt >/dev/null 2>&1 || true
+    sleep 0.5
+    ax press "Make 1.0 default" >/dev/null
+    if within 10 sh -c "'$yard_bin' --root '$root' runtimes --json | jq -e 'any(.runtimes[]; .key == \"chkrt\" and .default == \"1.0\")' >/dev/null"; then
+      pass "RT2 Make 1.0 default on a recipe runtime moves its default"
+    else
+      fail "RT2 Make default" "$("$yard_bin" --root "$root" runtimes --json | jq -c '.runtimes[] | select(.key == "chkrt")')"
+    fi
+  else
+    fail "RT2 yardd wrote no default for chkrt" "$("$yard_bin" --root "$root" runtimes --json | jq -c '.runtimes[] | select(.key == "chkrt")')"
+  fi
+else
+  fail "RT1 yardd never listed the chkrt recipe"
+fi
+rm -f "$root/runtimes/chkrt.toml"
+rm -rf "$root/chkrt-1.0" "$root/chkrt-1.1"
+
 # V1: add MinIO from the form; it runs as a job whose output Activity shows
 if [[ -d "$(brew --prefix)/opt/minio" ]]; then
   ax press "Add service…" >/dev/null

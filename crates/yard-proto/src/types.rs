@@ -166,6 +166,10 @@ pub struct RuntimeSummary {
     /// (protocol 2.17).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub listed: Vec<String>,
+    /// The installed versions that are paths the user installed, which Yard never uninstalls
+    /// (protocol 2.17).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub paths: Vec<String>,
 }
 
 /// `runtimes.list`: every runtime, and the recipes that did not load.

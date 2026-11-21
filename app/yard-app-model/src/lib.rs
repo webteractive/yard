@@ -12,6 +12,7 @@ pub mod locate;
 pub mod logs;
 pub mod php;
 pub mod refresh;
+pub mod runtimes;
 pub mod settle;
 pub mod setup;
 pub mod shell_words;

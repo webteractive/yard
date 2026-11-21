@@ -103,6 +103,14 @@ pub(super) async fn list_all(ctx: &Context) -> Result<RuntimesList, YardError> {
                     .to_string(),
                 ),
                 listed: rt.recipe().versions.keys().map(ToString::to_string).collect(),
+                paths: match rt.kind() {
+                    RuntimeKind::Recipe => crate::runtimes::installed(&ctx.paths, rt.recipe())
+                        .into_iter()
+                        .filter(|i| i.record.is_none())
+                        .map(|i| i.version.to_string())
+                        .collect(),
+                    _ => vec![],
+                },
             }
         })
         .collect();

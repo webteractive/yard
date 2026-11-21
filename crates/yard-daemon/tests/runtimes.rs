@@ -915,6 +915,7 @@ async fn a_recipe_dropped_in_is_listed_without_a_restart() {
     assert_eq!(e2e["origin"], "user", "{e2e}");
     assert_eq!(e2e["kind"], "recipe", "{e2e}");
     assert_eq!(e2e["listed"], json!(["1.0.0"]), "{e2e}");
+    assert!(e2e.get("paths").is_none(), "no path versions: {e2e}");
     assert_eq!(row(&list, "php").unwrap()["kind"], "php");
     let event = c.event_where(std::time::Duration::from_secs(10), |e| e["type"] == "runtimes_changed").await;
     assert!(event.is_some(), "runtimes_changed after the new recipe");
