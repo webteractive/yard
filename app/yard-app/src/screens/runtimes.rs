@@ -70,10 +70,15 @@ fn runtime_controls(env: &AppEnv, s: &RuntimeSummary) -> Vec<AnyElement> {
                     );
                 }
                 if free {
-                    let e = env.clone();
+                    let (e, k) = (env.clone(), key.clone());
                     bar = bar.child(
                         Button::new(format!("runtime:{key}:install:open"), "Install…").small().on_click(
-                            move |_, _, cx| super::forms::open(&e, super::forms::Inline::RuntimeInstall, cx),
+                            move |_, _, cx| {
+                                // The sheet installs the runtime shown here, which is the first
+                                // one until a row is clicked.
+                                e.nav.update(cx, |n, _| n.runtime_key = Some(k.clone()));
+                                super::forms::open(&e, super::forms::Inline::RuntimeInstall, cx)
+                            },
                         ),
                     );
                 }

@@ -374,3 +374,26 @@ async fn doctor_says_what_it_is_doing_before_a_report(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert!(cx.debug_bounds("doctor:checking").is_some(), "says it is checking");
 }
+
+/// Install… on the runtime the screen shows without a click (the first) installs that runtime:
+/// the sheet reads the key the screen chose, never an empty one (plan 3 final review).
+#[gpui::test]
+async fn install_on_the_first_runtime_names_it(cx: &mut TestAppContext) {
+    let (_fake, env) = env(cx);
+    env.state.update(cx, |s, _| {
+        s.runtimes.value = serde_json::from_value(json!({
+            "runtimes": [{"key": "composer", "name": "Composer", "origin": "carried", "shims": ["composer"],
+                          "installed": [], "default": null, "kind": "recipe", "listed": ["2.2.32"]}],
+            "errors": []
+        }))
+        .ok();
+    });
+    let nav = env.nav.clone();
+    let (_v, vcx) = cx.add_window_view(|_, _| Host(env, super::runtimes::runtimes));
+    vcx.run_until_parked();
+    let at = vcx.debug_bounds("runtime:composer:install:open").expect("Install… is drawn").center();
+    vcx.simulate_click(at, gpui::Modifiers::none());
+    vcx.run_until_parked();
+    let key = vcx.update(|_, cx| nav.read(cx).runtime_key.clone());
+    assert_eq!(key.as_deref(), Some("composer"), "the sheet installs the shown runtime");
+}
