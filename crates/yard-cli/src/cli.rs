@@ -164,8 +164,12 @@ pub enum Command {
         #[command(subcommand)]
         action: Option<NodeAction>,
     },
-    /// List every runtime (PHP, Node, Composer) with its shims, installed versions and default.
-    Runtimes,
+    /// List every runtime (PHP, Node, Composer and your own, from ~/.yard/runtimes/<key>.toml)
+    /// with its shims, installed versions and default, and any recipe that did not load.
+    Runtimes {
+        #[command(subcommand)]
+        action: Option<RuntimesAction>,
+    },
     /// A runtime's versions: list, install, remove, choose the default, or set a site's.
     /// For php and node this is the same as yard php and yard node; Composer is per project,
     /// from getcomposer.org.
@@ -513,6 +517,13 @@ pub enum EnginesAction {
     /// Install the program an engine's recipe pins (a download or an npm package) and move its
     /// instance onto it.
     Install { key: String },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum RuntimesAction {
+    /// Load a runtime recipe file without installing anything, and show its shims, pin files
+    /// and what each version would install. Needs no daemon.
+    Check { file: std::path::PathBuf },
 }
 
 #[derive(Debug, Subcommand)]

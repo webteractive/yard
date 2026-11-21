@@ -28,7 +28,10 @@ pub async fn status(ctx: &Ctx) -> Outcome {
                 e.message
             ));
         }
-        if !info.engine_errors.is_empty() {
+        for e in &info.runtime_errors {
+            out.push_str(&format!("Runtime   {}\n", e.message));
+        }
+        if !info.engine_errors.is_empty() || !info.runtime_errors.is_empty() {
             out.push('\n');
         }
         if info.units.is_empty() && info.sleeping.is_empty() {

@@ -259,3 +259,90 @@ fn link_names_the_pin_a_committed_yard_needs_and_serves() {
         text.lines().find(|l| l.trim_start().starts_with("composer ")).unwrap_or_else(|| panic!("{text}"));
     assert!(row.contains("needs a pin in .yard"), "{text}");
 }
+
+// `yard runtimes check` and recipe errors (runtimes spec §12, plan 3 Task 7).
+
+fn bun_text(have: &std::path::Path) -> String {
+    format!(
+        "schema = 1\nkey = \"bun\"\nname = \"Bun\"\npin_files = [\".bun-version\"]\n\n[shims.bun]\nexec = [\"{{home}}/bin/bun\"]\n\n\
+         [shims.bunx]\nexec = [\"{{home}}/bin/bun\", \"x\"]\n\n[source]\nkind = \"download\"\n\
+         url = \"https://example.com/bun-{{version}}.zip\"\nstrip = 1\n\n[versions.\"1.2.4\"]\nsha256 = \"{}\"\n\n\
+         [versions.\"1.1\"]\npath = \"{}\"\n\n[versions.\"1.0\"]\npath = \"/nowhere/bun-1.0\"\n",
+        "b".repeat(64),
+        have.display()
+    )
+}
+
+#[test]
+fn runtimes_check_shows_what_a_recipe_runs() {
+    let root = support::short_root();
+    let have = root.path().join("bun-1.1");
+    std::fs::create_dir_all(&have).unwrap();
+    let file = root.path().join("bun.toml");
+    std::fs::write(&file, bun_text(&have)).unwrap();
+    // No yardd answers on this root: the check is offline.
+    let out = support::yard_at(root.path()).args(["runtimes", "check"]).arg(&file).output().unwrap();
+    assert!(out.status.success(), "{}", stderr(&out));
+    let text = stdout(&out);
+    assert!(text.contains("bun.toml loads: Bun (bun)"), "{text}");
+    assert!(text.contains("bun  <home>/bin/bun"), "{text}");
+    assert!(text.contains("bunx  <home>/bin/bun x"), "{text}");
+    assert!(text.contains(".bun-version"), "{text}");
+    assert!(
+        text.contains(&format!(
+            "1.2.4  download https://example.com/bun-1.2.4.zip, sha256 {}",
+            "b".repeat(64)
+        )),
+        "{text}"
+    );
+    assert!(text.contains(&format!("1.1  path {}", have.display())), "{text}");
+    assert!(text.contains("1.0  path /nowhere/bun-1.0 (not there)"), "{text}");
+    let out =
+        support::yard_at(root.path()).args(["runtimes", "check", "--json"]).arg(&file).output().unwrap();
+    let v: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(v["key"], "bun");
+    assert_eq!(v["shims"]["bunx"], json!(["<home>/bin/bun", "x"]));
+}
+
+#[test]
+fn runtimes_check_reports_the_first_error() {
+    let root = support::short_root();
+    let file = root.path().join("bun.toml");
+    std::fs::write(&file, bun_text(root.path()).replace("sha256 = \"bbbb", "sha256 = \"zzzz")).unwrap();
+    let out = support::yard_at(root.path()).args(["runtimes", "check"]).arg(&file).output().unwrap();
+    assert_eq!(out.status.code(), Some(1), "{}", stdout(&out));
+    let err = stderr(&out);
+    assert!(err.contains("bun.toml:") && err.contains("sha256"), "{err}");
+}
+
+#[test]
+fn runtimes_lists_kind_and_recipe_errors() {
+    let mut list = runtimes_list();
+    for (row, kind) in list["runtimes"].as_array_mut().unwrap().iter_mut().zip(["recipe", "node", "php"]) {
+        row["kind"] = json!(kind);
+    }
+    list["errors"] = json!([
+        {"code": "RUNTIME_RECIPE_INVALID", "message": "/Users/me/.yard/runtimes/deno.toml:2: key is empty", "hint": "fix /Users/me/.yard/runtimes/deno.toml"},
+        {"code": "RUNTIME_RECIPE_INVALID", "message": "/Users/me/.yard/runtimes/bun.toml:4: bogus (the bun runtime runs on its last good version)", "hint": "fix /Users/me/.yard/runtimes/bun.toml"},
+    ]);
+    let d = MockDaemon::start(&[("runtimes.list", Ok(list))]);
+    let out = d.yard().args(["runtimes"]).output().unwrap();
+    assert!(out.status.success(), "{}", stderr(&out));
+    let text = stdout(&out);
+    assert!(text.lines().next().unwrap().contains("KIND"), "{text}");
+    assert!(text.lines().any(|l| l.starts_with("composer") && l.contains("recipe")), "{text}");
+    assert!(text.contains("error: /Users/me/.yard/runtimes/deno.toml:2: key is empty"), "{text}");
+    assert!(text.contains("warning: /Users/me/.yard/runtimes/bun.toml:4: bogus (the bun runtime"), "{text}");
+}
+
+#[test]
+fn status_prints_runtime_recipe_errors() {
+    let status = json!({
+        "version": {"cli": null, "daemon": "0.1.11", "helper": null, "protocol": "2.17", "commit": "x", "build_date": "d"},
+        "profile": "standard", "tld": "yard", "units": [], "sites": 0, "config_error": null,
+        "runtime_errors": [{"code": "RUNTIME_RECIPE_INVALID", "message": "/Users/me/.yard/runtimes/deno.toml:2: key is empty"}],
+    });
+    let d = MockDaemon::start(&[("status", Ok(status))]);
+    let text = stdout(&d.yard().args(["status"]).output().unwrap());
+    assert!(text.contains("Runtime   /Users/me/.yard/runtimes/deno.toml:2: key is empty"), "{text}");
+}

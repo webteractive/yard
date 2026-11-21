@@ -26,6 +26,7 @@ pub async fn list_all(ctx: &Ctx) -> Outcome {
             .map(|r| {
                 vec![
                     r.key.clone(),
+                    r.kind.clone().unwrap_or_else(|| "-".into()),
                     r.file.clone().unwrap_or_else(|| r.origin.clone()),
                     r.shims.join(", "),
                     dash(&r.installed),
@@ -33,12 +34,124 @@ pub async fn list_all(ctx: &Ctx) -> Outcome {
                 ]
             })
             .collect();
-        let mut out = table(&["RUNTIME", "FROM", "SHIMS", "INSTALLED", "DEFAULT"], &rows);
+        let mut out = table(&["RUNTIME", "KIND", "FROM", "SHIMS", "INSTALLED", "DEFAULT"], &rows);
         for e in &list.errors {
-            out.push_str(&format!("error: {}\n", e.message));
+            // A recipe whose runtime runs on its last good version still works: a warning.
+            let level =
+                if e.message.ends_with("runs on its last good version)") { "warning" } else { "error" };
+            out.push_str(&format!("{level}: {}\n", e.message));
         }
         out.push('\n');
         out.push_str(&for_agents("yard runtimes"));
+        out
+    });
+    Ok(0)
+}
+
+/// What `runtimes check` found: the recipe's shims as they would run, its pin files, and what
+/// each version would install.
+#[derive(serde::Serialize)]
+struct Checked {
+    key: String,
+    name: String,
+    shims: std::collections::BTreeMap<String, Vec<String>>,
+    pin_files: Vec<String>,
+    versions: Vec<CheckedVersion>,
+}
+
+#[derive(serde::Serialize)]
+struct CheckedVersion {
+    version: String,
+    /// `download` or `path`.
+    source: String,
+    url: Option<String>,
+    sha256: Option<String>,
+    path: Option<String>,
+    /// For a path version, whether something is there.
+    exists: Option<bool>,
+}
+
+/// Loads a runtime recipe file with no daemon and says what it would run, or its first error
+/// (exit 1), as `yard engines check` does for engines (runtimes spec §12).
+pub fn check(ctx: &Ctx, file: std::path::PathBuf) -> Outcome {
+    use yard_core::runtimes::recipe::{SourceDef, VersionEntry, expand_version, parse_runtime_recipe};
+    use yard_proto::{ErrorCode, YardError};
+    let text = std::fs::read_to_string(&file).map_err(|e| {
+        YardError::new(ErrorCode::InvalidArgument, format!("cannot read {}: {e}", file.display()))
+    })?;
+    let recipe = parse_runtime_recipe(
+        &text,
+        &file,
+        yard_core::runtimes::Origin::User(file.clone()),
+        &yard_core::services::engines::LoadOptions::default(),
+    )
+    .map_err(|e| e.to_yard_error())?;
+    let shims = recipe
+        .shims
+        .iter()
+        .map(|(name, def)| (name.clone(), def.exec.iter().map(|w| w.replace("{home}", "<home>")).collect()))
+        .collect();
+    let versions = recipe
+        .versions
+        .iter()
+        .rev()
+        .map(|(v, entry)| match entry {
+            VersionEntry::Sha256(hash) => CheckedVersion {
+                version: v.to_string(),
+                source: "download".into(),
+                url: match &recipe.source {
+                    SourceDef::Download { url, .. } => Some(expand_version(url, &v.to_string())),
+                    _ => None,
+                },
+                sha256: Some(hash.clone()),
+                path: None,
+                exists: None,
+            },
+            VersionEntry::Path(p) => CheckedVersion {
+                version: v.to_string(),
+                source: "path".into(),
+                url: None,
+                sha256: None,
+                path: Some(p.display().to_string()),
+                exists: Some(p.exists()),
+            },
+        })
+        .collect();
+    let checked = Checked {
+        key: recipe.key.clone(),
+        name: recipe.name.clone(),
+        shims,
+        pin_files: recipe.pin_files.clone(),
+        versions,
+    };
+    ctx.emit(&checked, || {
+        let file_name = file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let mut out = format!("{file_name} loads: {} ({})\n\nShims\n", checked.name, checked.key);
+        for (name, exec) in &checked.shims {
+            out.push_str(&format!("  {name}  {}\n", exec.join(" ")));
+        }
+        out.push_str("\nPin files\n");
+        if checked.pin_files.is_empty() {
+            out.push_str("  none\n");
+        }
+        for f in &checked.pin_files {
+            out.push_str(&format!("  {f}\n"));
+        }
+        out.push_str("\nVersions\n");
+        for v in &checked.versions {
+            match (&v.url, &v.sha256, &v.path) {
+                (Some(url), Some(hash), _) => {
+                    out.push_str(&format!("  {}  download {url}, sha256 {hash}\n", v.version))
+                }
+                (_, _, Some(path)) => {
+                    let missing = if v.exists == Some(false) { " (not there)" } else { "" };
+                    out.push_str(&format!("  {}  path {path}{missing}\n", v.version));
+                }
+                _ => out.push_str(&format!("  {}\n", v.version)),
+            }
+        }
+        out.push('\n');
+        out.push_str(&for_agents("yard runtimes check <file>"));
         out
     });
     Ok(0)

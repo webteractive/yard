@@ -28,7 +28,7 @@ mod version;
 
 use crate::cli::{
     Cli, Command, DbAt, DbSub, DomainCommand, EnginesAction, ExtAction, HelperAction, NodeAction, OnOff,
-    PhpAction, PortsAction, RuntimeAction, ServiceAction, SourceAction, TunnelsCommand,
+    PhpAction, PortsAction, RuntimeAction, RuntimesAction, ServiceAction, SourceAction, TunnelsCommand,
 };
 use crate::client::{CliError, Client};
 use crate::output::{print_error, print_json, print_json_line};
@@ -164,7 +164,8 @@ pub async fn run(cli: Cli) -> i32 {
             node::pin(&ctx, Some(spec), site).await
         }
         Command::Node { action: Some(NodeAction::Unuse { site }) } => node::pin(&ctx, None, site).await,
-        Command::Runtimes => runtime::list_all(&ctx).await,
+        Command::Runtimes { action: None } => runtime::list_all(&ctx).await,
+        Command::Runtimes { action: Some(RuntimesAction::Check { file }) } => runtime::check(&ctx, file),
         Command::Runtime { action } => match action {
             RuntimeAction::List { key } => runtime::list(&ctx, key).await,
             RuntimeAction::Install { key, spec } => runtime::install(&ctx, key, spec).await,
