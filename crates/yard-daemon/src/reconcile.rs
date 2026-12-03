@@ -610,7 +610,8 @@ impl Reconciler {
                 port: t.origin_port,
                 real_ip_header: tunnel::provider().real_ip_header(),
             });
-            rendered.insert(paths.nginx_site(&site.name), nginx_site(&ctx, site, wake, listener.as_ref()));
+            rendered
+                .insert(paths.nginx_site(&site.name), nginx_site(&ctx, site, wake, listener.as_ref(), None));
             if site.needs_setup() {
                 rendered.insert(paths.nginx_setup_page(&site.name), setup_page(&ctx, site));
             }

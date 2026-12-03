@@ -51,6 +51,13 @@ triggers:
   connects to (`port_owner` maps it to `nginx`), and `tunnel-<site>`, cloudflared's metrics
   port and the unit's health check. Both go when the tunnel does, or when it cannot run
   (cloudflared missing, a named tunnel with no facts or no credentials file).
+- A share (sharing spec §6) takes two `auto` entries, settled after the tunnels'
+  (`share::settle_ports`): `nginx-share-<site>` (TCP), nginx's loopback listener with
+  `proxy_protocol` that `yard-tailnet` connects to (`port_owner` maps it to `nginx`), and
+  `share-<site>` (UDP, `proto_for` says so), the device's WireGuard port, the one socket a share
+  binds on every interface. Its health check is its control socket, not a port. A share kept with
+  `--keep-device` keeps both entries; they go when the share does. A share's entries and a
+  tunnel's never touch each other.
 - Every `PORT_IN_USE` names the holder with `holder::label` (`nginx-arm (pid 4534, Herd)`);
   a refused profile switch also lists them in `data.holders`.
 - `portscan::infos` is the one place a registered port gets a status and a holder;

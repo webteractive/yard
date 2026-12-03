@@ -166,7 +166,7 @@ mod tests {
     fn tunnel_listener_serves_only_its_site() {
         let (p, b) = ctx_parts();
         let site = php_site("blog", "/code/blog");
-        let conf = nginx::nginx_site(&ctx(&p, &b), &site, false, Some(&cloudflared_listener()));
+        let conf = nginx::nginx_site(&ctx(&p, &b), &site, false, Some(&cloudflared_listener()), None);
         let block = conf.split("# Tunnel listener").nth(1).expect("a tunnel block");
         assert!(block.contains("listen 127.0.0.1:33011;"), "{block}");
         assert!(!block.contains("[::1]") && !block.contains("default_server"), "{block}");
@@ -183,13 +183,59 @@ mod tests {
         let tunnel_over = block.find("nginx/tunnel-overrides/blog.conf").unwrap();
         assert!(over < tunnel_over);
         // The site's own blocks are unchanged.
-        assert!(conf.starts_with(&nginx::nginx_site(&ctx(&p, &b), &site, false, None)));
+        assert!(conf.starts_with(&nginx::nginx_site(&ctx(&p, &b), &site, false, None, None)));
+    }
+
+    /// A tunnel's listener renders as it did before shares existed (sharing spec §6).
+    #[test]
+    fn a_tunnel_listener_renders_as_before() {
+        let (p, b) = ctx_parts();
+        let site = php_site("blog", "/Users/me/Herd/blog");
+        assert_snapshot!(nginx::nginx_site(&ctx(&p, &b), &site, false, Some(&cloudflared_listener()), None));
+    }
+
+    fn share_listener() -> nginx::ShareListener {
+        nginx::ShareListener { port: 29001 }
+    }
+
+    #[test]
+    fn a_share_listener_takes_proxy_protocol() {
+        let (p, b) = ctx_parts();
+        let site = php_site("blog", "/code/blog");
+        let conf = nginx::nginx_site(&ctx(&p, &b), &site, false, None, Some(&share_listener()));
+        let block = conf.split("# Share listener").nth(1).expect("a share block");
+        assert!(block.contains("only yard-tailnet (share-blog) connects here"), "{block}");
+        assert!(block.contains("listen 127.0.0.1:29001 proxy_protocol;"), "{block}");
+        assert!(block.contains("set_real_ip_from 127.0.0.1;\n    real_ip_header proxy_protocol;"), "{block}");
+        assert!(block.contains("fastcgi_param HTTPS on;"), "{block}");
+        assert!(block.contains("fastcgi_param HTTP_X_FORWARDED_FOR $remote_addr;"), "{block}");
+        assert!(!block.contains("[::1]") && !block.contains("default_server"), "{block}");
+        assert!(block.contains("nginx/overrides/blog.conf"), "{block}");
+        assert!(!block.contains("tunnel-overrides"), "a share takes no tunnel override\n{block}");
+        assert!(conf.starts_with(&nginx::nginx_site(&ctx(&p, &b), &site, false, None, None)));
+    }
+
+    #[test]
+    fn a_site_can_have_both_listeners() {
+        let (p, b) = ctx_parts();
+        let site = php_site("blog", "/code/blog");
+        let conf = nginx::nginx_site(
+            &ctx(&p, &b),
+            &site,
+            false,
+            Some(&cloudflared_listener()),
+            Some(&share_listener()),
+        );
+        assert!(conf.contains("listen 127.0.0.1:33011;"), "{conf}");
+        assert!(conf.contains("listen 127.0.0.1:29001 proxy_protocol;"), "{conf}");
+        assert_eq!(conf.matches("# Tunnel listener").count(), 1);
+        assert_eq!(conf.matches("# Share listener").count(), 1);
     }
 
     #[test]
     fn tunnel_proxy_trusts_only_the_visitor_address() {
         let (p, b) = ctx_parts();
-        let conf = nginx::nginx_site(&ctx(&p, &b), &proxy_site(), false, Some(&cloudflared_listener()));
+        let conf = nginx::nginx_site(&ctx(&p, &b), &proxy_site(), false, Some(&cloudflared_listener()), None);
         let block = conf.split("# Tunnel listener").nth(1).unwrap();
         assert!(block.contains("proxy_set_header X-Forwarded-For $remote_addr;"), "{block}");
         assert!(block.contains("proxy_set_header X-Forwarded-Proto https;"), "{block}");
@@ -203,7 +249,7 @@ mod tests {
         // (Laravel's trustProxies('*')) would build links on a forged host.
         let (p, b) = ctx_parts();
         let site = php_site("blog", "/p/blog");
-        let conf = nginx::nginx_site(&ctx(&p, &b), &site, false, Some(&cloudflared_listener()));
+        let conf = nginx::nginx_site(&ctx(&p, &b), &site, false, Some(&cloudflared_listener()), None);
         let block = conf.split("# Tunnel listener").nth(1).unwrap();
         for param in [
             "fastcgi_param HTTP_X_FORWARDED_FOR $remote_addr;",
@@ -221,7 +267,7 @@ mod tests {
     fn a_secured_site_tunnel_block_has_no_redirect() {
         let (p, b) = ctx_parts();
         let site = secure(php_site("blog", "/code/blog"));
-        let conf = nginx::nginx_site(&ctx(&p, &b), &site, false, Some(&cloudflared_listener()));
+        let conf = nginx::nginx_site(&ctx(&p, &b), &site, false, Some(&cloudflared_listener()), None);
         let block = conf.split("# Tunnel listener").nth(1).unwrap();
         assert!(!block.contains("return 301") && !block.contains("ssl_certificate"), "{block}");
         assert!(conf.contains("return 301"), "the site's own http block still redirects");
@@ -240,6 +286,7 @@ mod tests {
             &ctx(&p, &b),
             &php_site("blog", "/Users/me/Herd/blog"),
             false,
+            None,
             None
         ));
     }
@@ -253,6 +300,7 @@ mod tests {
             &ctx(&p, &b),
             &php_site("blog", "/Users/me/Herd/blog"),
             true,
+            None,
             None
         ));
     }
@@ -283,7 +331,7 @@ mod tests {
     #[test]
     fn nginx_site_proxy() {
         let (p, b) = ctx_parts();
-        assert_snapshot!(nginx::nginx_site(&ctx(&p, &b), &proxy_site(), false, None));
+        assert_snapshot!(nginx::nginx_site(&ctx(&p, &b), &proxy_site(), false, None, None));
     }
 
     fn secure(mut site: SiteInfo) -> SiteInfo {
@@ -299,6 +347,7 @@ mod tests {
             &ctx(&p, &b),
             &secure(php_site("blog", "/Users/me/Herd/blog")),
             false,
+            None,
             None
         ));
     }
@@ -322,6 +371,7 @@ mod tests {
             &ctx(&p, &b),
             &needs_php("eepower", "/Users/me/Yard/eepower"),
             false,
+            None,
             None
         ));
     }
@@ -330,7 +380,7 @@ mod tests {
     fn nginx_site_setup_secure() {
         let (p, b) = ctx_parts();
         let site = secure(needs_php("eepower", "/Users/me/Yard/eepower"));
-        assert_snapshot!(nginx::nginx_site(&ctx(&p, &b), &site, false, None));
+        assert_snapshot!(nginx::nginx_site(&ctx(&p, &b), &site, false, None, None));
     }
 
     #[test]
@@ -414,7 +464,7 @@ mod tests {
     #[test]
     fn nginx_site_proxy_secure() {
         let (p, b) = ctx_parts();
-        assert_snapshot!(nginx::nginx_site(&ctx(&p, &b), &secure(proxy_site()), false, None));
+        assert_snapshot!(nginx::nginx_site(&ctx(&p, &b), &secure(proxy_site()), false, None, None));
     }
 
     #[test]
@@ -519,7 +569,7 @@ mod tests {
             assert!(conf.lines().any(|l| l.trim() == line), "{line}\n{conf}");
         }
         assert!(!conf.contains("$host;"), "{conf}");
-        let site = nginx::nginx_site(&ctx(&p, &b), &proxy_site(), false, None);
+        let site = nginx::nginx_site(&ctx(&p, &b), &proxy_site(), false, None, None);
         assert!(site.lines().any(|l| l.trim() == "proxy_set_header X-Forwarded-Host $http_host;"), "{site}");
     }
 
@@ -534,7 +584,7 @@ mod tests {
     fn nginx_site_secure_on_443_redirects_without_a_port() {
         let (p, b) = ctx_parts();
         let c = RenderCtx { http_port: 80, https_port: 443, ..ctx(&p, &b) };
-        let conf = nginx::nginx_site(&c, &secure(proxy_site()), false, None);
+        let conf = nginx::nginx_site(&c, &secure(proxy_site()), false, None, None);
         assert!(conf.lines().any(|l| l.trim() == "return 301 https://$host$request_uri;"), "{conf}");
         assert!(conf.lines().any(|l| l.trim() == "listen 127.0.0.1:443 ssl;"), "{conf}");
         assert!(conf.lines().any(|l| l.trim() == "listen 127.0.0.1:80;"), "{conf}");
@@ -663,8 +713,8 @@ mod tests {
         let c = ctx(&p, &b);
         let outputs = [
             nginx::nginx_main(&c),
-            nginx::nginx_site(&c, &php_site("my-app", "/Users/me/Herd/my app"), false, None),
-            nginx::nginx_site(&c, &secure(php_site("my-app", "/Users/me/Herd/my app")), false, None),
+            nginx::nginx_site(&c, &php_site("my-app", "/Users/me/Herd/my app"), false, None, None),
+            nginx::nginx_site(&c, &secure(php_site("my-app", "/Users/me/Herd/my app")), false, None, None),
             nginx::service_site(
                 &c,
                 "minio",
@@ -709,7 +759,7 @@ mod tests {
         let c = ctx(&p, &b);
         for out in [
             nginx::nginx_main(&c),
-            nginx::nginx_site(&c, &proxy_site(), false, None),
+            nginx::nginx_site(&c, &proxy_site(), false, None, None),
             dnsmasq::dnsmasq_conf(&c, 53535),
         ] {
             assert!(out.starts_with("# Generated by Yard — edit "), "{out}");
@@ -727,7 +777,7 @@ mod tests {
         let site = proxy_site();
         for (file, out) in [
             (p.nginx_conf(), nginx::nginx_main(&c)),
-            (p.nginx_site(&site.name), nginx::nginx_site(&c, &site, false, None)),
+            (p.nginx_site(&site.name), nginx::nginx_site(&c, &site, false, None, None)),
             (p.nginx_default_index(), nginx::default_index(&c, &[])),
             (
                 p.nginx_service("minio"),

@@ -95,6 +95,14 @@ pub struct TunnelListener {
     pub real_ip_header: &'static str,
 }
 
+/// The loopback listener a site's share connects to (sharing spec §6): its registry port.
+/// `yard-tailnet` opens each connection with a PROXY protocol v1 header naming the visitor's
+/// tailnet address.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ShareListener {
+    pub port: u16,
+}
+
 /// Which `X-Forwarded-*` headers a reverse proxy sends.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Forwarded {
@@ -108,8 +116,15 @@ pub enum Forwarded {
 
 /// A site's server blocks. With `wake` (a PHP site whose `.yard` lists services), each PHP
 /// request first asks yardd to wake the site's sleeping services (M4e spec §5.1). With
-/// `tunnel`, a loopback-only block for the site's tunnel follows them.
-pub fn nginx_site(ctx: &RenderCtx, site: &SiteInfo, wake: bool, tunnel: Option<&TunnelListener>) -> String {
+/// `tunnel`, a loopback-only block for the site's tunnel follows them, and with `share` one for
+/// its share.
+pub fn nginx_site(
+    ctx: &RenderCtx,
+    site: &SiteInfo,
+    wake: bool,
+    tunnel: Option<&TunnelListener>,
+    share: Option<&ShareListener>,
+) -> String {
     let override_file = ctx.paths.nginx_override(&site.name);
     let tls = site.secure.then(|| (ctx.paths.cert(&site.name), ctx.paths.cert_key(&site.name)));
     let host = &site.host;
@@ -118,7 +133,37 @@ pub fn nginx_site(ctx: &RenderCtx, site: &SiteInfo, wake: bool, tunnel: Option<&
     if let Some(t) = tunnel {
         conf.push_str(&tunnel_block(ctx, site, wake, t));
     }
+    if let Some(l) = share {
+        conf.push_str(&share_block(ctx, site, wake, l));
+    }
     conf
+}
+
+/// The share's server block. Like the tunnel's, it answers any `Host` on its own port, which
+/// only `yard-tailnet` dials, and is plain http: TLS ends in the tailnet device. Each
+/// connection starts with a PROXY header, so `$remote_addr` is the visitor's tailnet address;
+/// PHP sees `HTTPS=on` and a proxied app the visitor's https host, as through a tunnel. A
+/// tunnel's override is not included: the share is not public.
+fn share_block(ctx: &RenderCtx, site: &SiteInfo, wake: bool, l: &ShareListener) -> String {
+    let body = site_body(ctx, site, wake, true);
+    format!(
+        "
+# Share listener: only yard-tailnet ({unit}) connects here.
+server {{
+    listen 127.0.0.1:{port} proxy_protocol;
+    server_name _;
+    client_max_body_size 1G;
+    set_real_ip_from 127.0.0.1;
+    real_ip_header proxy_protocol;
+
+{body}
+    include {over};
+}}
+",
+        unit = crate::share::unit(&site.name),
+        port = l.port,
+        over = q(&ctx.paths.nginx_override(&site.name)),
+    )
 }
 
 /// The tunnel's server block. It answers any `Host` on its own port, which only cloudflared
