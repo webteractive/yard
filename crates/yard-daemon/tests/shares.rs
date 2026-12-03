@@ -533,3 +533,20 @@ async fn site_detail_shows_the_share() {
     assert_eq!(detail["tunnel"], Value::Null);
     d.shutdown().await.unwrap();
 }
+
+#[tokio::test]
+async fn doctor_names_a_share_waiting_for_sign_in() {
+    let (d, fake) = share_daemon("").await;
+    std::fs::write(fake.join("login-needed"), "https://login.tailscale.com/a/1f2e").unwrap();
+    let d = d.start().await;
+    share_where(&d, |s| s["state"] == "needs_login").await;
+    let report = d.client().await.call("doctor", json!({})).await.unwrap();
+    let checks = report["checks"].as_array().unwrap();
+    let share = checks.iter().find(|c| c["id"] == "share:blog").expect("a share check");
+    assert_eq!(share["status"], "warn");
+    assert_eq!(share["hint"], "yard share blog");
+    assert!(!report.to_string().contains("1f2e"), "no sign-in link in doctor");
+    let binary = checks.iter().find(|c| c["id"] == "share-binary").unwrap();
+    assert_eq!(binary["status"], "ok");
+    d.shutdown().await.unwrap();
+}

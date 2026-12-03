@@ -74,6 +74,8 @@ impl Env {
             home: &self.fx.paths.root().join("home"),
             tunnels: vec![],
             resolve_host: |_| None,
+            shares: vec![],
+            tailnet: None,
         })
         .await
     }
@@ -161,6 +163,8 @@ async fn all_ok_on_healthy_fixture() {
         home: &e.fx.paths.root().join("home"),
         tunnels: vec![],
         resolve_host: |_| None,
+        shares: vec![],
+        tailnet: None,
     })
     .await;
     sup.shutdown().await;
@@ -314,6 +318,8 @@ async fn failed_unit_reports_last_lines() {
         home: &e.fx.paths.root().join("home"),
         tunnels: vec![],
         resolve_host: |_| None,
+        shares: vec![],
+        tailnet: None,
     })
     .await;
 
@@ -387,6 +393,8 @@ async fn failed_reconcile_fails_config_and_units() {
         home: &e.fx.paths.root().join("home"),
         tunnels: vec![],
         resolve_host: |_| None,
+        shares: vec![],
+        tailnet: None,
     })
     .await;
 
@@ -795,6 +803,8 @@ impl Env {
             home: &self.fx.paths.root().join("home"),
             tunnels: vec![],
             resolve_host: |_| None,
+            shares: vec![],
+            tailnet: None,
         })
         .await
     }
@@ -1847,6 +1857,8 @@ mod tunnels {
             home: &d.opts.home,
             tunnels: vec![],
             resolve_host: d.opts.resolve_host,
+            shares: vec![],
+            tailnet: None,
         })
         .await;
         assert!(offline.checks.iter().any(|c| c.id == "tunnel-dns:kept.example.com"), "{:?}", offline.checks);
@@ -2382,4 +2394,112 @@ async fn a_broken_recipe_is_doctors_runtime_check() {
         c.hint.as_deref(),
         Some(format!("fix {}", e.fx.paths.runtimes_dir().join("e2e.toml").display()).as_str())
     );
+}
+
+mod shares {
+    use super::*;
+    use yard_daemon::doctor::{ShareFacts, share_checks};
+    use yard_proto::{ShareInfo, ShareState};
+
+    fn share(state: ShareState) -> ShareInfo {
+        ShareInfo {
+            site: "blog".into(),
+            device: "blog-k7m2q9".into(),
+            url: None,
+            dns_name: None,
+            state,
+            login_url: None,
+            key_expiry: None,
+            unit: "share-blog".into(),
+            port: 29001,
+            wg_port: 29002,
+            last_error: None,
+        }
+    }
+
+    fn running(dns: &str, expires_in_days: i64) -> ShareInfo {
+        let expiry = time::OffsetDateTime::now_utc() + time::Duration::days(expires_in_days);
+        ShareInfo {
+            url: Some(format!("https://{dns}/")),
+            dns_name: Some(dns.into()),
+            key_expiry: Some(expiry.format(&time::format_description::well_known::Rfc3339).unwrap()),
+            ..share(ShareState::Running)
+        }
+    }
+
+    fn checks(shares: Vec<ShareInfo>, tailnet: bool) -> Vec<Check> {
+        let configured = shares.iter().map(|s| s.site.clone()).collect();
+        let facts = ShareFacts { shares, configured, tailnet_present: tailnet, logs_dir: "/r/logs".into() };
+        share_checks(&facts, time::OffsetDateTime::now_utc())
+    }
+
+    fn find<'a>(checks: &'a [Check], id: &str) -> &'a Check {
+        checks.iter().find(|c| c.id == id).unwrap_or_else(|| panic!("no {id} in {checks:?}"))
+    }
+
+    #[test]
+    fn share_checks_say_what_to_do() {
+        let c = checks(vec![share(ShareState::NeedsLogin)], true);
+        let login = find(&c, "share:blog");
+        assert_eq!(login.status, CheckStatus::Warn);
+        assert_eq!(login.hint.as_deref(), Some("yard share blog"));
+        assert_eq!(find(&c, "share-binary").status, CheckStatus::Ok);
+
+        let c = checks(vec![share(ShareState::NeedsApproval)], true);
+        let approval = find(&c, "share:blog");
+        assert_eq!(approval.status, CheckStatus::Warn);
+        assert!(
+            approval.message.contains("admin console")
+                || approval.hint.as_deref().unwrap_or("").contains("admin console")
+        );
+
+        let c = checks(vec![running("blog-k7m2q9.tailnet.example", 10)], true);
+        let soon = find(&c, "share:blog");
+        assert_eq!(soon.status, CheckStatus::Warn, "{soon:?}");
+        assert!(
+            soon.message.contains("sign") || soon.hint.as_deref().unwrap_or("").contains("sign"),
+            "{soon:?}"
+        );
+
+        let c = checks(vec![running("blog-k7m2q9.tailnet.example", 30)], true);
+        let fine = find(&c, "share:blog");
+        assert_eq!(fine.status, CheckStatus::Ok, "{fine:?}");
+        assert!(fine.message.contains("on your tailnet only"), "{fine:?}");
+
+        let c = checks(vec![running("blog-k7m2q9-1.tailnet.example", 30)], true);
+        let renamed = find(&c, "share:blog");
+        assert_eq!(renamed.status, CheckStatus::Ok, "{renamed:?}");
+        assert!(renamed.message.contains("blog-k7m2q9-1"), "{renamed:?}");
+
+        let failed = ShareInfo {
+            last_error: Some("listening on 443 failed: enable HTTPS".into()),
+            ..share(ShareState::Failed)
+        };
+        let c = checks(vec![failed], true);
+        assert_eq!(find(&c, "share:blog").status, CheckStatus::Fail);
+
+        let c = checks(vec![share(ShareState::NeedsLogin)], false);
+        let binary = find(&c, "share-binary");
+        assert_eq!(binary.status, CheckStatus::Fail);
+        assert!(binary.message.contains("yard-tailnet"), "{binary:?}");
+
+        assert!(checks(vec![], true).is_empty(), "no shares, no share checks");
+        assert!(checks(vec![], false).is_empty());
+    }
+
+    #[test]
+    fn no_share_check_says_tunnel_or_public() {
+        for state in [ShareState::Running, ShareState::NeedsLogin, ShareState::Stopped, ShareState::Starting]
+        {
+            let s = if state == ShareState::Running {
+                running("blog-k7m2q9.t.example", 60)
+            } else {
+                share(state)
+            };
+            for c in checks(vec![s], true) {
+                let text = format!("{} {}", c.message, c.hint.unwrap_or_default()).to_lowercase();
+                assert!(!text.contains("tunnel") && !text.contains("public"), "{text}");
+            }
+        }
+    }
 }

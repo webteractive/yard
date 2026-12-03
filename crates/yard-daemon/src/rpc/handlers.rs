@@ -470,6 +470,8 @@ async fn doctor(ctx: &Context, params: DoctorParams) -> DoctorReport {
         home: ctx.reconciler.home(),
         tunnels: tunnels::infos(&ctx.reconciler, &ctx.tunnels).await,
         resolve_host: ctx.resolve_host,
+        shares: super::shares::infos(ctx).await,
+        tailnet: ctx.tailnet.as_deref(),
     })
     .await
 }

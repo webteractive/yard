@@ -37,7 +37,8 @@ use yard_core::{Paths, PhpBuild, PhpVersion, sites};
 use yard_proto::helper::{HELPER_REVISION, HelperStatus};
 use yard_proto::{
     Check, CheckStatus, DoctorReport, Holder, HolderKind, IgnoredBecause, Need, PortInfo, PortMode,
-    PortStatus, SettingSource, SiteInfo, SiteKind, TunnelInfo, TunnelState, UnitInfo, UnitState, YardError,
+    PortStatus, SettingSource, ShareInfo, ShareState, SiteInfo, SiteKind, TunnelInfo, TunnelState, UnitInfo,
+    UnitState, YardError,
 };
 
 /// How many of a failed unit's last log lines the `units` check quotes.
@@ -66,6 +67,11 @@ pub struct DoctorInput<'a> {
     pub tunnels: Vec<TunnelInfo>,
     /// Whether a host still resolves (`DaemonOptions.resolve_host`).
     pub resolve_host: fn(&str) -> Option<bool>,
+    /// The shares yardd runs, as `shares.list` shows them; empty without yardd, when doctor
+    /// reads `state/shares.json` instead.
+    pub shares: Vec<ShareInfo>,
+    /// The `yard-tailnet` shares run (`DaemonOptions.tailnet`).
+    pub tailnet: Option<&'a Path>,
 }
 
 /// What the config-dependent checks read: yardd's last good snapshot, or the files.
@@ -358,12 +364,133 @@ pub async fn run(input: DoctorInput<'_>) -> DoctorReport {
     }
     checks.extend(emailulator_checks(&view, input.home));
     checks.extend(tunnel_checks(&input, view.yard.as_ref(), sites).await);
+    checks.extend(share_checks(&share_facts(&input), OffsetDateTime::now_utc()));
     checks.extend(
         sources_checks(paths, brew, &trust, view.yard.as_ref(), view.services.as_ref(), &input.client_env)
             .await,
     );
     checks.extend(units(&input.units, input.daemon_running));
     DoctorReport { checks }
+}
+
+/// What the share checks read.
+pub struct ShareFacts {
+    /// Each share's state, from yardd or `state/shares.json`.
+    pub shares: Vec<ShareInfo>,
+    /// The sites `sites.toml` shares.
+    pub configured: BTreeSet<String>,
+    pub tailnet_present: bool,
+    /// Where each unit's log is (`Paths::logs_dir`).
+    pub logs_dir: PathBuf,
+}
+
+fn share_facts(input: &DoctorInput<'_>) -> ShareFacts {
+    let sites_cfg = match input.state.and_then(|s| s.snapshot.as_ref()) {
+        Some(snap) => Some(snap.sites_cfg.clone()),
+        None => load_sites(input.paths).ok(),
+    };
+    let configured: BTreeSet<String> = sites_cfg
+        .iter()
+        .flat_map(|cfg| cfg.sites.iter())
+        .filter(|(_, e)| e.share.is_some())
+        .map(|(site, _)| site.clone())
+        .collect();
+    let shares = if input.daemon_running {
+        input.shares.clone()
+    } else {
+        // yardd is down: what it last heard, for the shares still configured.
+        crate::share::state::read(input.paths)
+            .into_iter()
+            .filter(|(site, _)| configured.contains(site))
+            .map(|(site, saved)| ShareInfo {
+                unit: crate::share::unit_name(&site),
+                site,
+                device: saved.device,
+                url: None,
+                dns_name: saved.dns_name,
+                state: saved.state,
+                login_url: None,
+                key_expiry: saved.key_expiry,
+                port: 0,
+                wg_port: 0,
+                last_error: None,
+            })
+            .collect()
+    };
+    ShareFacts {
+        shares,
+        configured,
+        tailnet_present: crate::share::tailnet_present(input.tailnet),
+        logs_dir: input.paths.logs_dir(),
+    }
+}
+
+/// How close a node key's expiry must be to warn (sharing spec §8).
+const KEY_EXPIRY_WARN: time::Duration = time::Duration::days(14);
+
+/// Shares (sharing spec §8): `yard-tailnet` is there, and each share says what it waits for: a
+/// sign-in, the admin's approval, a node key about to expire. A device Tailscale named other
+/// than asked is said in its ok message. Nothing is said unless a share is configured or runs.
+/// Its words are a share's: on the tailnet, never public.
+pub fn share_checks(facts: &ShareFacts, now: OffsetDateTime) -> Vec<Check> {
+    if facts.configured.is_empty() && facts.shares.is_empty() {
+        return vec![];
+    }
+    let mut checks = vec![if facts.tailnet_present {
+        ok("share-binary", "yard-tailnet is installed")
+    } else {
+        from_error("share-binary", &crate::share::tailnet_missing(None))
+    }];
+    for s in &facts.shares {
+        let id = format!("share:{}", s.site);
+        let site = &s.site;
+        let device = &s.device;
+        let log = facts.logs_dir.join(format!("{}.log", s.unit));
+        checks.push(match s.state {
+            ShareState::Running => {
+                let at = s.url.clone().unwrap_or_else(|| "its tailnet name".into());
+                let named = s.dns_name.as_deref().and_then(|d| d.split('.').next()).filter(|d| d != device);
+                let expiry = s
+                    .key_expiry
+                    .as_deref()
+                    .and_then(|e| OffsetDateTime::parse(e, &time::format_description::well_known::Rfc3339).ok());
+                match expiry.filter(|e| *e - now < KEY_EXPIRY_WARN) {
+                    Some(e) => warn(
+                        &id,
+                        format!("{device}'s key expires on {}; it will need signing in again", e.date()),
+                        format!("sign {device} in again when yard shares shows a link, or turn off key expiry for it under Machines in the Tailscale admin console"),
+                    ),
+                    None => ok(
+                        &id,
+                        match named {
+                            Some(real) => format!(
+                                "on your tailnet only at {at} (Tailscale named the device {real}, since {device} was taken)"
+                            ),
+                            None => format!("on your tailnet only at {at}"),
+                        },
+                    ),
+                }
+            }
+            ShareState::NeedsLogin => warn(
+                &id,
+                format!("{device} waits to be signed in to your tailnet"),
+                format!("yard share {site}"),
+            ),
+            ShareState::NeedsApproval => warn(
+                &id,
+                format!("{device} is signed in and waits for approval"),
+                format!("approve {device} under Machines in the Tailscale admin console"),
+            ),
+            ShareState::Starting => warn(&id, format!("{device} is starting"), format!("tail -n 50 {}", log.display())),
+            ShareState::Failed | ShareState::Other => fail(
+                &id,
+                s.last_error.clone().unwrap_or_else(|| format!("{} is not running", s.unit)),
+                format!("tail -n 50 {}", log.display()),
+            ),
+            ShareState::Stopped => ok(&id, format!("stopped; {device} stays signed in and yard share {site} starts it")),
+        });
+    }
+    checks
 }
 
 /// Tunnels (tunnels spec §13): cloudflared, each domain's login, each tunnel's state, a named

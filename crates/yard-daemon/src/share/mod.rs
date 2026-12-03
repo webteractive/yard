@@ -69,6 +69,11 @@ impl Runtime {
     }
 }
 
+/// `share-<site>`.
+pub fn unit_name(site: &str) -> String {
+    unit(site)
+}
+
 /// `TAILNET_MISSING`: the `yard-tailnet` binary is not where yardd runs it from.
 pub fn tailnet_missing(path: Option<&Path>) -> YardError {
     let where_ = path.map_or_else(|| "beside yardd".to_string(), |p| format!("at {}", p.display()));

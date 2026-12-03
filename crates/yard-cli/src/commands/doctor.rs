@@ -41,6 +41,11 @@ async fn offline(ctx: &Ctx) -> DoctorReport {
     let helper =
         HelperClient::new(HELPER_SOCKET).serving(ctx.paths.root(), Path::new(yard_core::paths::HELPER_PLIST));
     let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
+    // yard-tailnet is installed beside yardd, which is beside the real yard.
+    let tailnet = std::env::current_exe()
+        .and_then(std::fs::canonicalize)
+        .ok()
+        .and_then(|exe| Some(exe.parent()?.join("yard-tailnet")));
     doctor::run(DoctorInput {
         paths: &ctx.paths,
         brew: &brew,
@@ -55,6 +60,8 @@ async fn offline(ctx: &Ctx) -> DoctorReport {
         home: &home,
         tunnels: vec![],
         resolve_host: yard_daemon::tunnel::resolves_with_getaddrinfo,
+        shares: vec![],
+        tailnet: tailnet.as_deref(),
     })
     .await
 }
