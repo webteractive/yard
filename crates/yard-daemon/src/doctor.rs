@@ -549,7 +549,7 @@ async fn tunnel_checks(input: &DoctorInput<'_>, yard: Option<&YardConfig>, sites
         let id = format!("tunnel:{}", t.site);
         let at = t.url.as_deref().unwrap_or("no URL yet");
         match t.state {
-            TunnelState::Ready => checks.push(ok(&id, format!("shared at {at}"))),
+            TunnelState::Ready => checks.push(ok(&id, format!("public at {at}"))),
             TunnelState::Connecting => {
                 let log = paths.log(&t.unit);
                 checks.push(warn(&id, "connecting to Cloudflare", format!("tail -n 50 {}", log.display())))

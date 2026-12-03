@@ -31,7 +31,7 @@ pub struct SiteEntry {
     /// unless a `.yard` says (runtimes spec §7).
     #[serde(default)]
     pub runtimes: BTreeMap<String, crate::runtimes::version::VersionSpec>,
-    /// `[sites.<name>.tunnel]`: the site is shared through a named tunnel (tunnels spec §6).
+    /// `[sites.<name>.tunnel]`: the site is on the internet through a named tunnel (tunnels spec §6).
     pub tunnel: Option<TunnelEntry>,
     /// `[sites.<name>.share]`: the site is shared on the tailnet (tailnet sharing spec §5).
     pub share: Option<ShareEntry>,

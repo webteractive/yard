@@ -233,10 +233,11 @@ pub enum Command {
         #[command(subcommand)]
         action: SourceAction,
     },
-    /// Share a site at a public URL through a cloudflared tunnel. --quick gives a random
-    /// trycloudflare.com URL that lasts until yardd stops; --host gives a name on a domain you set
-    /// up with yard tunnels domain add, which stays until yard untunnel. With neither, it asks
-    /// when a domain is set up, and makes a quick tunnel when none is.
+    /// Put a site on the internet at a public URL through a cloudflared tunnel. --quick gives a
+    /// random trycloudflare.com URL that lasts until yardd stops; --host gives a name on a domain
+    /// you set up with yard tunnels domain add, which stays until yard untunnel. With neither, it
+    /// asks when a domain is set up, and makes a quick tunnel when none is. Anyone with the URL
+    /// reaches the site.
     Tunnel {
         /// The site; defaults to the site that contains the current directory.
         site: Option<String>,
@@ -256,8 +257,8 @@ pub enum Command {
         #[arg(long, requires = "host")]
         overwrite_dns: bool,
     },
-    /// Stop sharing a site. For a named tunnel, also deletes the Cloudflare tunnel Yard created;
-    /// the DNS record is left for you to delete.
+    /// Take a site off the internet. For a named tunnel, also deletes the Cloudflare tunnel Yard
+    /// created; the DNS record is left for you to delete.
     Untunnel {
         /// The site; defaults to the site that contains the current directory.
         site: Option<String>,
@@ -265,12 +266,39 @@ pub enum Command {
         #[arg(long)]
         keep_tunnel: bool,
     },
-    /// List the sites shared through tunnels, with their public URLs and state.
+    /// List the sites on the internet through tunnels, with their public URLs and state.
     Tunnels {
         #[command(subcommand)]
         command: Option<TunnelsCommand>,
     },
-    /// Restart a unit: nginx, dnsmasq, php-fpm-<version> or tunnel-<site>.
+    /// Open a site from your other devices over your tailnet, private and never on the internet,
+    /// at https://<device>.<tailnet>.ts.net with a real certificate, so passkeys and Secure
+    /// cookies work. The site becomes its own tailnet device, named <adjective>-<animal>-<hash>;
+    /// --name replaces the two words. Anyone your tailnet's access rules allow reaches it: other
+    /// users on the tailnet, shared-in devices, and anything else of yours on it. The first time
+    /// it prints a sign-in link and opens it, and waits up to 10 minutes. The device's name goes
+    /// into the public certificate logs (crt.sh); the site does not.
+    Share {
+        /// The site; defaults to the site that contains the current directory.
+        site: Option<String>,
+        /// The device name's first part, instead of two random words: lowercase letters, digits
+        /// and -, up to 56 characters. Used when the device is made; it will be public in the
+        /// certificate logs.
+        #[arg(long, value_name = "PREFIX")]
+        name: Option<String>,
+    },
+    /// Stop sharing a site on your tailnet: signs its device out and forgets its name and key, so
+    /// the next yard share makes a new device. --keep-device keeps it signed in, named and stopped.
+    Unshare {
+        /// The site; defaults to the site that contains the current directory.
+        site: Option<String>,
+        /// Keep the device signed in and its name, so yard share starts it again without a sign-in.
+        #[arg(long)]
+        keep_device: bool,
+    },
+    /// List the sites shared on your tailnet: URL, state, device and when its key expires.
+    Shares,
+    /// Restart a unit: nginx, dnsmasq, php-fpm-<version>, tunnel-<site> or share-<site>.
     Restart { unit: String },
     /// Install or remove the root helper; run with sudo.
     Helper {

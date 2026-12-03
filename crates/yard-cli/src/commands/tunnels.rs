@@ -1,4 +1,5 @@
-//! `yard tunnel`, `untunnel` and `tunnels` (tunnels spec §5): sharing a site at a public URL.
+//! `yard tunnel`, `untunnel` and `tunnels` (tunnels spec §5): a site on the internet at a public
+//! URL. A private site on the tailnet has a command of its own.
 //! The choice between a quick and a named tunnel is made here, never in yardd (§4.1).
 
 use super::sites::containing;
@@ -58,7 +59,7 @@ pub async fn tunnel(ctx: &Ctx, args: TunnelArgs) -> Outcome {
         (false, None) => {
             let e = YardError::new(
                 ErrorCode::TunnelKindRequired,
-                format!("{site} can be shared at a random URL or on a domain you set up; say which"),
+                format!("{site} can be tunnelled to a random public URL or to a name on a domain you set up; say which"),
             )
             .with_hint(format!("yard tunnel {site} --quick, or --host <name>"));
             print_error(ctx.json, &e);
@@ -77,14 +78,14 @@ pub async fn tunnel(ctx: &Ctx, args: TunnelArgs) -> Outcome {
         Done::Printed => return Ok(0),
         Done::Abandoned(code) => return Ok(code),
     };
-    print!("{}", shared(&info, proxied, &domains));
+    print!("{}", tunnelled(&info, proxied, &domains));
     Ok(0)
 }
 
 /// The spec §4.1 question: a quick tunnel, `<site>.<domain>` for each domain, or another name.
 /// `None` is a quick tunnel.
 fn choose(site: &str, domains: &[String]) -> Result<Option<String>, YardError> {
-    println!("Share {site} at:");
+    println!("Tunnel {site} at (public):");
     println!("  1) a random URL on trycloudflare.com (until yardd stops)");
     for (i, domain) in domains.iter().enumerate() {
         println!("  {}) {site}.{domain}", i + 2);
@@ -125,17 +126,17 @@ fn ask(prompt: &str) -> String {
 }
 
 /// What `yard tunnel` prints once the tunnel is up (spec §5).
-fn shared(info: &TunnelInfo, proxied: bool, domains: &[String]) -> String {
+fn tunnelled(info: &TunnelInfo, proxied: bool, domains: &[String]) -> String {
     let url =
         info.url.clone().or_else(|| info.host.as_ref().map(|h| format!("https://{h}"))).unwrap_or_default();
     let host = url.strip_prefix("https://").unwrap_or(&url);
     let mut out = match (&info.kind, &info.tunnel) {
         (TunnelKind::Named, Some(t)) => format!(
-            "Shared {} → {url} (named tunnel {})\n  It stays up whenever yardd runs, until yard untunnel.\n",
+            "Tunnelled {} → {url} (public, named tunnel {})\n  It stays up whenever yardd runs, until yard untunnel.\n",
             info.site, t.name
         ),
         _ => format!(
-            "Shared {site} → {url}\n  Anyone with this URL reaches {site} until yardd stops or you run yard untunnel.\n",
+            "Tunnelled {site} → {url} (public)\n  Anyone with this URL reaches {site} until yardd stops or you run yard untunnel.\n",
             site = info.site
         ),
     };
@@ -188,7 +189,7 @@ pub async fn untunnel(ctx: &Ctx, site: Option<String>, keep_tunnel: bool) -> Out
 }
 
 /// How a job [`result`] waited for ended.
-enum Done<T> {
+pub(super) enum Done<T> {
     /// It made `T`, for the human output.
     Made(T),
     /// Under `--json`, its events and then its result were printed; nothing more is.
@@ -199,7 +200,7 @@ enum Done<T> {
 
 /// Runs a job and reads its result. With `--json`, `wait_job` prints the job's events and
 /// this prints the result as the last line.
-async fn result<P: serde::Serialize, T: serde::de::DeserializeOwned>(
+pub(super) async fn result<P: serde::Serialize, T: serde::de::DeserializeOwned>(
     ctx: &Ctx,
     method: &str,
     params: P,
@@ -221,7 +222,7 @@ pub async fn list(ctx: &Ctx) -> Outcome {
     let tunnels: Vec<TunnelInfo> = ctx.client().await?.call(methods::TUNNELS_LIST, Value::Null).await?;
     ctx.emit(&tunnels, || {
         let mut out = if tunnels.is_empty() {
-            "No tunnels. Share a site with yard tunnel, run inside it.\n".to_string()
+            "No tunnels. Put a site on the internet with yard tunnel, run inside it.\n".to_string()
         } else {
             let rows: Vec<Vec<String>> = tunnels
                 .iter()
@@ -283,7 +284,7 @@ pub async fn domain_add(ctx: &Ctx, domain: String, provider: Option<String>) -> 
             Done::Printed => return Ok(0),
             Done::Abandoned(code) => return Ok(code),
         };
-    println!("Signed in for {0}. Share a site on it with yard tunnel --host <name>.{0}", added.domain);
+    println!("Signed in for {0}. Tunnel a site on it with yard tunnel --host <name>.{0}", added.domain);
     Ok(0)
 }
 

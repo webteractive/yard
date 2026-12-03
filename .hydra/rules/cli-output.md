@@ -39,6 +39,16 @@ triggers:
   `--version`, `-V` and `yard version [--json]` all report CLI, daemon, helper and
   protocol versions plus the commit and build date. The commit is injected by
   `crates/yard-cli/build.rs`, never typed in.
+- A share is private and a tunnel is public, and the words never cross (sharing spec §5.1):
+  `yard share`/`unshare`/`shares` and the `share` line of `yard info` say "on your tailnet only",
+  every tunnel output says "public" (`Tunnelled <site> → <url> (public)`, `Tunnel <site> at
+  (public):`), and no tunnel help, message or source line in `commands/tunnels.rs` says "share"
+  (`no_tunnel_text_says_share`). `yard share` answers from `shares.add` at once, then follows
+  `shares.list` every second for up to 10 minutes, printing each state once and the sign-in link
+  once (opened with `/usr/bin/open` only in a terminal and only when it is Tailscale's own);
+  Ctrl-C leaves the share as it is and exits 130. `--json` prints `shares.add`'s `ShareInfo` and
+  does not wait. An invalid `--name` is a usage error (exit 2) before any call. The first share
+  with `--name` notes on stderr that the prefix goes into the public certificate logs.
 - Profiles are `yard ports profile <standard|privileged>`; M1's `trial` and `default`
   stay accepted as aliases (`ProfileArg`), and output always uses the new names.
 - Offline commands (no daemon needed): `start`, `stop`, `version`, `self-update`, `uninstall`, `doctor`,

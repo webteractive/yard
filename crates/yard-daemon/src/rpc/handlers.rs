@@ -350,7 +350,7 @@ async fn unlink(ctx: &Context, p: NameParams, key: &str) -> Result<(), YardError
         if tunnelled {
             return Err(YardError::new(
                 ErrorCode::SiteTunnelled,
-                format!("{} is shared through a named tunnel", p.name),
+                format!("{} is on the internet through a named tunnel", p.name),
             )
             .with_hint(format!("yard untunnel {}", p.name)));
         }

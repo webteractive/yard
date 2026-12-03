@@ -95,7 +95,7 @@ pub enum ErrorCode {
     TunnelDnsFailed,
     /// The tunnel did not connect to Cloudflare in time; `data.tail` has its log.
     TunnelNotReady,
-    /// `unlink` or `unproxy` of a site shared through a named tunnel.
+    /// `unlink` or `unproxy` of a site on the internet through a named tunnel.
     SiteTunnelled,
     /// `unlink` or `unproxy` of a site shared on the tailnet; the hint names `yard unshare`.
     SiteShared,

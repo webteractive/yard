@@ -379,7 +379,7 @@ async fn env_prints_the_tunnel_app_url() {
         Some(json!({
             "instance": "tunnel",
             "lines": [format!("APP_URL=https://quick-{origin}.trycloudflare.com")],
-            "note": "while blog is shared through a tunnel; Yard does not write .env",
+            "note": "while blog is tunnelled to a public URL; Yard does not write .env",
         })),
         "{blocks}"
     );
@@ -890,7 +890,7 @@ async fn unlink_refuses_a_named_tunnel() {
     let mut c = d.client().await;
     let e = c.call("sites.unlink", json!({"name": "blog"})).await.unwrap_err();
     assert_eq!(e.code, ErrorCode::SiteTunnelled);
-    assert_eq!(e.message, "blog is shared through a named tunnel");
+    assert_eq!(e.message, "blog is on the internet through a named tunnel");
     assert_eq!(e.hint.as_deref(), Some("yard untunnel blog"));
     assert!(sites_toml(&d).contains("[sites.blog]"));
     d.shutdown().await.unwrap();

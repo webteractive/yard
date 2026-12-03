@@ -16,6 +16,7 @@ mod php;
 mod ports;
 mod runtime;
 mod services;
+mod shares;
 mod shims;
 mod sites;
 mod sources;
@@ -228,6 +229,9 @@ pub async fn run(cli: Cli) -> i32 {
             DomainCommand::Add { domain, provider } => tunnels::domain_add(&ctx, domain, provider).await,
             DomainCommand::Remove { domain } => tunnels::domain_remove(&ctx, domain).await,
         },
+        Command::Share { site, name } => shares::share(&ctx, site, name).await,
+        Command::Unshare { site, keep_device } => shares::unshare(&ctx, site, keep_device).await,
+        Command::Shares => shares::list(&ctx).await,
         Command::Restart { unit } => units::restart(&ctx, unit).await,
         Command::Helper { action: HelperAction::Install } => helper::install(&ctx).await,
         Command::Helper { action: HelperAction::Uninstall } => helper::uninstall(&ctx).await,

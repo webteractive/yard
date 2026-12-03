@@ -77,7 +77,7 @@ fn tunnel_quick_prints_the_url() {
     assert_eq!(
         stdout(&out),
         "Starting a quick tunnel for blog…\n\
-         Shared blog → https://example-words-here.trycloudflare.com\n  \
+         Tunnelled blog → https://example-words-here.trycloudflare.com (public)\n  \
          Anyone with this URL reaches blog until yardd stops or you run yard untunnel.\n  \
          For the app: APP_URL=https://example-words-here.trycloudflare.com\n  \
          Error pages and debug output are public too.\n"
@@ -112,7 +112,7 @@ fn tunnel_named_prints_the_app_url() {
         stdout(&out),
         "Creating the Cloudflare tunnel yard-blog…\n\
          Routing a.blog.example.com to it…\n\
-         Shared blog → https://a.blog.example.com (named tunnel yard-blog)\n  \
+         Tunnelled blog → https://a.blog.example.com (public, named tunnel yard-blog)\n  \
          It stays up whenever yardd runs, until yard untunnel.\n  \
          For the app: APP_URL=https://a.blog.example.com\n  \
          Error pages and debug output are public too.\n  \
@@ -129,7 +129,9 @@ fn tunnel_without_a_terminal_and_with_domains_exits_2() {
     assert_eq!(out.status.code(), Some(2), "{}", stderr(&out));
     let err = stderr(&out);
     assert!(
-        err.contains("error: blog can be shared at a random URL or on a domain you set up; say which"),
+        err.contains(
+            "error: blog can be tunnelled to a random public URL or to a name on a domain you set up; say which"
+        ),
         "{err}"
     );
     assert!(err.contains("hint: yard tunnel blog --quick, or --host <name>"), "{err}");
@@ -220,7 +222,7 @@ fn tunnels_empty_says_what_to_do() {
     assert!(out.status.success(), "{}", stderr(&out));
     assert_eq!(
         stdout(&out),
-        "No tunnels. Share a site with yard tunnel, run inside it.\n\nFor agents and scripts: yard tunnels --json\n"
+        "No tunnels. Put a site on the internet with yard tunnel, run inside it.\n\nFor agents and scripts: yard tunnels --json\n"
     );
 }
 

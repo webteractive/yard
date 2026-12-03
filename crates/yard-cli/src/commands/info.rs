@@ -4,6 +4,7 @@ use super::services::{account_parts, address, failure_line};
 use super::{Ctx, Outcome, cwd_absolute};
 use crate::output::{for_agents, table};
 use yard_core::node::install_hint;
+use yard_core::present::wire_name;
 use yard_core::present::{missing_node, missing_runtimes, state_text};
 use yard_proto::methods::{self, ExtListParams, SiteDetailParams};
 use yard_proto::{
@@ -173,6 +174,15 @@ fn render(detail: &SiteDetail, extensions: Option<&[String]>, home: Option<&str>
     if let Some(exts) = extensions {
         let shown = if exts.is_empty() { "none".to_string() } else { exts.join(", ") };
         out.push_str(&line("extensions", &shown));
+    }
+    // A tunnel is public and a share is not; each line says which.
+    if let Some(t) = &detail.tunnel {
+        let at = t.url.clone().unwrap_or_else(|| wire_name(&t.state));
+        out.push_str(&line("tunnel", &format!("{at}  public")));
+    }
+    if let Some(s) = &detail.share {
+        let at = s.url.clone().unwrap_or_else(|| wire_name(&s.state));
+        out.push_str(&line("share", &format!("{at}  on your tailnet only")));
     }
     if site.source == SiteSource::Proxy {
         // A proxy has no .yard, services or needs of its own.
