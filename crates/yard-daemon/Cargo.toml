@@ -8,6 +8,7 @@ publish.workspace = true
 build = "../yard-cli/build.rs"
 
 [dependencies]
+base64 = "0.23.1"
 libc = "0.2.191"
 notify-debouncer-mini = "0.7.0"
 rcgen = { version = "0.14.10", features = ["x509-parser"] }

@@ -1286,6 +1286,9 @@ fn hang() -> ExitCode {
 
 /// macOS's `security`, which logs each call to `security.log` beside it. `verify-cert`
 /// passes while a `fake-trusted` file sits there too, and never returns beside `fake-hang`.
+/// Generic passwords live in `keychain.json` beside it: `find-` and `delete-generic-password`
+/// as arguments, `add-generic-password` only through `-i` on stdin (as Yard writes a share's
+/// node state), which changes nothing beside `fake-keychain-locked` and still exits 0.
 fn security(argv0: &Path, args: &[String]) -> ExitCode {
     let dir = argv0.parent().unwrap_or(Path::new("."));
     let mut log = std::fs::OpenOptions::new().create(true).append(true).open(dir.join("security.log"));
@@ -1297,8 +1300,61 @@ fn security(argv0: &Path, args: &[String]) -> ExitCode {
         Some("verify-cert") if dir.join("fake-hang").exists() => hang(),
         Some("verify-cert") if dir.join("fake-trusted").exists() => ExitCode::SUCCESS,
         Some("verify-cert") => ExitCode::from(1),
+        Some("-i") => {
+            let mut script = String::new();
+            let _ = std::io::Read::read_to_string(&mut std::io::stdin(), &mut script);
+            for line in script.lines() {
+                let words: Vec<String> = line.split_whitespace().map(String::from).collect();
+                match words.first().map(String::as_str) {
+                    Some("add-generic-password") if !dir.join("fake-keychain-locked").exists() => {
+                        let (Some(s), Some(a), Some(w)) =
+                            (flag(&words, "-s"), flag(&words, "-a"), flag(&words, "-w"))
+                        else {
+                            return fail(format!("add-generic-password {words:?} is not faked"));
+                        };
+                        let mut items = keychain_items(dir);
+                        items.insert(format!("{s}/{a}"), w.to_string());
+                        keychain_save(dir, &items);
+                    }
+                    Some("add-generic-password" | "quit") | None => {}
+                    _ => return fail(format!("security -i {line:?} is not faked")),
+                }
+            }
+            ExitCode::SUCCESS
+        }
+        Some(verb @ ("find-generic-password" | "delete-generic-password")) => {
+            let (Some(s), Some(a)) = (flag(args, "-s"), flag(args, "-a")) else {
+                return fail(format!("security {args:?} is not faked"));
+            };
+            let mut items = keychain_items(dir);
+            let key = format!("{s}/{a}");
+            let Some(value) = items.get(&key).cloned() else {
+                eprintln!(
+                    "security: SecKeychainSearchCopyNext: The specified item could not be found in the keychain."
+                );
+                return ExitCode::from(44);
+            };
+            if verb == "delete-generic-password" {
+                items.remove(&key);
+                keychain_save(dir, &items);
+            } else {
+                println!("{value}");
+            }
+            ExitCode::SUCCESS
+        }
         _ => fail(format!("security {args:?} is not faked")),
     }
+}
+
+fn keychain_items(dir: &Path) -> std::collections::BTreeMap<String, String> {
+    std::fs::read_to_string(dir.join("keychain.json"))
+        .ok()
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .unwrap_or_default()
+}
+
+fn keychain_save(dir: &Path, items: &std::collections::BTreeMap<String, String>) {
+    let _ = std::fs::write(dir.join("keychain.json"), serde_json::to_string(items).unwrap_or_default());
 }
 
 fn flag<'a>(args: &'a [String], name: &str) -> Option<&'a str> {

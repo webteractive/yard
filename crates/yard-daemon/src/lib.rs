@@ -30,6 +30,7 @@ pub mod reconcile;
 pub mod rpc;
 pub mod runtimes;
 pub mod services;
+pub mod share;
 pub mod sleep;
 pub mod sources;
 pub mod state;
