@@ -1,4 +1,4 @@
-//! Test stand-in for nginx, dnsmasq, php-fpm, php, pecl, brew, fnm, security, emailulator, cloudflared and the
+//! Test stand-in for nginx, dnsmasq, php-fpm, php, pecl, brew, fnm, security, emailulator, cloudflared, yard-tailnet and the
 //! service engines (mysqld, postgres, initdb, redis-server, minio), chosen by `argv[0]`. Each reads the
 //! config Yard rendered and listens where it says. Never shipped.
 
@@ -38,6 +38,7 @@ fn main() -> ExitCode {
         Some("minio") => minio(&args),
         Some("emailulator") => emailulator(Path::new(&argv0), &args),
         Some("cloudflared") => cloudflared(Path::new(&argv0), &args),
+        Some("yard-tailnet") => tailnet(Path::new(&argv0), &args),
         Some("fake-service" | "node") => fake_service(Path::new(&argv0), &args),
         Some("npm") => npm(Path::new(&argv0), &args),
         _ => mode(&args),
@@ -1355,6 +1356,145 @@ fn keychain_items(dir: &Path) -> std::collections::BTreeMap<String, String> {
 
 fn keychain_save(dir: &Path, items: &std::collections::BTreeMap<String, String>) {
     let _ = std::fs::write(dir.join("keychain.json"), serde_json::to_string(items).unwrap_or_default());
+}
+
+/// `yard-tailnet`: answers yardd's control protocol on `--control` with no network. Its node
+/// starts only on `init` (logged to `tailnet.log` beside it as `init <pid> <state or ->`), and
+/// a node started with no state reports a first node state, `node:<device>:1`; each status
+/// while `persist-now` sits beside it reports the next one. The device then needs login while
+/// `login-needed` exists (its text is the link), approval while `approve-needed` does, fails
+/// while `node-fails` does, and runs as `<device>.tailnet.example` otherwise. `start-fails`
+/// exits at once; `logout-fails` refuses a logout.
+fn tailnet(argv0: &Path, args: &[String]) -> ExitCode {
+    use std::io::{BufRead, BufReader};
+    use std::sync::{Arc, Mutex};
+    use yard_core::share::control::{NodeState, NodeStatus, Persist, Reply, Request};
+
+    let dir = argv0.parent().unwrap_or(Path::new(".")).to_path_buf();
+    let (Some(device), Some(control)) = (flag(args, "--device"), flag(args, "--control")) else {
+        return fail(format!("yard-tailnet {args:?} is not faked"));
+    };
+    if dir.join("start-fails").exists() {
+        eprintln!("yard-tailnet: start-fails");
+        return ExitCode::from(1);
+    }
+    let log_file = dir.join("tailnet.log");
+    let note = move |line: String| {
+        let log = std::fs::OpenOptions::new().create(true).append(true).open(&log_file);
+        let _ = log.and_then(|mut f| f.write_all(format!("{line}\n").as_bytes()));
+    };
+    let _ = std::fs::remove_file(control);
+    let Ok(listener) = UnixListener::bind(control) else { return fail(format!("cannot bind {control}")) };
+    use std::os::unix::fs::PermissionsExt;
+    let _ = std::fs::set_permissions(control, std::fs::Permissions::from_mode(0o600));
+    let pid = std::process::id();
+    note(format!("start {pid} {device}"));
+
+    #[derive(Default)]
+    struct Node {
+        inited: bool,
+        seq: u64,
+        acked: u64,
+    }
+    let node = Arc::new(Mutex::new(Node::default()));
+    let encode = |s: &str| {
+        use base64::Engine;
+        base64::engine::general_purpose::STANDARD.encode(s)
+    };
+    for conn in listener.incoming().flatten() {
+        let (node, dir, device, note) = (node.clone(), dir.clone(), device.to_string(), note.clone());
+        let control = control.to_string();
+        std::thread::spawn(move || {
+            let mut reader = BufReader::new(&conn);
+            let mut line = String::new();
+            while reader.read_line(&mut line).is_ok_and(|n| n > 0) {
+                let mut n = node.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                let (reply, exit) = match serde_json::from_str::<Request>(&line) {
+                    Err(e) => (Reply::Error { message: e.to_string() }, false),
+                    Ok(Request::Init { state }) => {
+                        if !n.inited {
+                            n.inited = true;
+                            let shown = state.as_deref().map_or("-".to_string(), |b| {
+                                use base64::Engine;
+                                let bytes =
+                                    base64::engine::general_purpose::STANDARD.decode(b).unwrap_or_default();
+                                String::from_utf8_lossy(&bytes).into_owned()
+                            });
+                            if state.is_none() {
+                                n.seq = 1;
+                            }
+                            note(format!("init {} {shown}", std::process::id()));
+                        }
+                        (Reply::Ok, false)
+                    }
+                    Ok(Request::Status) => {
+                        if n.inited && std::fs::remove_file(dir.join("persist-now")).is_ok() {
+                            n.seq += 1;
+                        }
+                        let read =
+                            |f: &str| std::fs::read_to_string(dir.join(f)).ok().map(|t| t.trim().to_string());
+                        let state = if !n.inited {
+                            NodeState::Starting
+                        } else if let Some(reason) = read("node-fails") {
+                            NodeState::Failed {
+                                reason: if reason.is_empty() { "fake failure".into() } else { reason },
+                            }
+                        } else if read("login-needed").is_some() {
+                            NodeState::NeedsLogin
+                        } else if read("approve-needed").is_some() {
+                            NodeState::NeedsApproval
+                        } else {
+                            NodeState::Running
+                        };
+                        let login_url = (state == NodeState::NeedsLogin)
+                            .then(|| read("login-needed").filter(|u| !u.is_empty()))
+                            .flatten()
+                            .or_else(|| {
+                                (state == NodeState::NeedsLogin)
+                                    .then(|| "https://login.tailscale.com/a/fake".into())
+                            });
+                        let running = state == NodeState::Running;
+                        let status = NodeStatus {
+                            dns_name: running.then(|| {
+                                read("dns-name").unwrap_or_else(|| format!("{device}.tailnet.example"))
+                            }),
+                            key_expiry: running
+                                .then(|| read("key-expiry").unwrap_or_else(|| "2027-06-01T00:00:00Z".into())),
+                            persist: (n.inited && n.seq > n.acked).then(|| Persist {
+                                seq: n.seq,
+                                state: encode(&format!("node:{device}:{}", n.seq)),
+                            }),
+                            state,
+                            login_url,
+                        };
+                        (Reply::Status(status), false)
+                    }
+                    Ok(Request::Saved { seq }) => {
+                        n.acked = n.acked.max(seq);
+                        (Reply::Ok, false)
+                    }
+                    Ok(Request::Logout) if dir.join("logout-fails").exists() => {
+                        (Reply::Error { message: "could not reach the control server".into() }, false)
+                    }
+                    Ok(Request::Logout) => {
+                        note(format!("logout {}", std::process::id()));
+                        (Reply::Ok, true)
+                    }
+                };
+                drop(n);
+                let text = serde_json::to_string(&reply).unwrap_or_default();
+                if (&conn).write_all(format!("{text}\n").as_bytes()).is_err() {
+                    return;
+                }
+                if exit {
+                    let _ = std::fs::remove_file(&control);
+                    std::process::exit(0);
+                }
+                line.clear();
+            }
+        });
+    }
+    ExitCode::SUCCESS
 }
 
 fn flag<'a>(args: &'a [String], name: &str) -> Option<&'a str> {

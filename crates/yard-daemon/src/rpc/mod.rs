@@ -12,5 +12,6 @@ mod project;
 mod runtimes;
 pub mod server;
 mod services;
+mod shares;
 mod sources;
 mod tunnels;

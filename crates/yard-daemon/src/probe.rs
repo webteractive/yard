@@ -9,10 +9,18 @@ use std::time::Duration;
 pub enum Proto {
     Tcp,
     TcpUdp,
+    /// A share's WireGuard port, which tsnet binds on every interface (sharing spec §6).
+    Udp,
 }
 
 pub fn proto_for(unit: &str) -> Proto {
-    if unit == "dnsmasq" { Proto::TcpUdp } else { Proto::Tcp }
+    if unit == "dnsmasq" {
+        Proto::TcpUdp
+    } else if unit.starts_with(yard_core::share::UNIT_PREFIX) {
+        Proto::Udp
+    } else {
+        Proto::Tcp
+    }
 }
 
 /// Binds loopback v4 and v6 and drops the sockets straight away.
@@ -24,17 +32,31 @@ pub fn proto_for(unit: &str) -> Proto {
 /// (80 and 443, which the helper binds), so there a refused bind says nothing, and the
 /// port is free when nothing answers on it.
 pub fn is_free(port: u16, proto: Proto) -> bool {
-    let addrs =
-        [SocketAddr::from((Ipv4Addr::LOCALHOST, port)), SocketAddr::from((Ipv6Addr::LOCALHOST, port))];
+    let loopback = loopback(port);
+    match proto {
+        Proto::Tcp => tcp_free(&loopback),
+        Proto::TcpUdp => tcp_free(&loopback) && udp_free(&loopback),
+        // tsnet binds the wildcard addresses, so those are what must be free.
+        Proto::Udp => udp_free(&[
+            SocketAddr::from((Ipv4Addr::UNSPECIFIED, port)),
+            SocketAddr::from((Ipv6Addr::UNSPECIFIED, port)),
+        ]),
+    }
+}
+
+fn loopback(port: u16) -> [SocketAddr; 2] {
+    [SocketAddr::from((Ipv4Addr::LOCALHOST, port)), SocketAddr::from((Ipv6Addr::LOCALHOST, port))]
+}
+
+fn tcp_free(addrs: &[SocketAddr; 2]) -> bool {
     let tcp = |reuse| addrs.map(|a| bind(&a, Type::STREAM, Protocol::TCP, reuse));
     let plain = tcp(false);
     let denied = plain.iter().all(|r| r.as_ref().is_err_and(|e| e.kind() == io::ErrorKind::PermissionDenied));
-    let tcp_free = plain.iter().all(Result::is_ok)
-        || ((denied || tcp(true).iter().all(Result::is_ok)) && !answers(&addrs));
-    match proto {
-        Proto::Tcp => tcp_free,
-        Proto::TcpUdp => tcp_free && addrs.iter().all(|a| bind(a, Type::DGRAM, Protocol::UDP, false).is_ok()),
-    }
+    plain.iter().all(Result::is_ok) || ((denied || tcp(true).iter().all(Result::is_ok)) && !answers(addrs))
+}
+
+fn udp_free(addrs: &[SocketAddr]) -> bool {
+    addrs.iter().all(|a| bind(a, Type::DGRAM, Protocol::UDP, false).is_ok())
 }
 
 fn bind(addr: &SocketAddr, ty: Type, proto: Protocol, reuse: bool) -> io::Result<()> {
@@ -81,6 +103,16 @@ mod tests {
             .chain(29_000..start)
             .find(|p| TcpListener::bind(("127.0.0.1", *p)).is_ok())
             .expect("a free port in 29000-29999")
+    }
+
+    #[test]
+    fn a_held_wildcard_udp_port_is_taken() {
+        let _ports = crate::PORT_TESTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let u = std::net::UdpSocket::bind(("0.0.0.0", 0)).unwrap();
+        let p = u.local_addr().unwrap().port();
+        assert!(!is_free(p, Proto::Udp));
+        drop(u);
+        assert!(is_free(p, Proto::Udp));
     }
 
     #[test]
@@ -166,5 +198,6 @@ mod tests {
         assert_eq!(proto_for("dnsmasq"), Proto::TcpUdp);
         assert_eq!(proto_for("nginx"), Proto::Tcp);
         assert_eq!(proto_for("php-8.4"), Proto::Tcp);
+        assert_eq!(proto_for("share-blog"), Proto::Udp);
     }
 }

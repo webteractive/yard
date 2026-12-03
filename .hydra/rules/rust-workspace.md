@@ -80,6 +80,16 @@ triggers:
   `start-fails`, `login-fails` and `delete-fails`. A run serves `/ready` and `/quicktunnel`
   (`quick-<origin port>.trycloudflare.com`) on the yml's `metrics` address from the start, unlike
   the real one, which opens it only once it has a hostname.
+- The fake `yard-tailnet` (`Fixture::add_tailnet`, set as `DaemonOptions.tailnet`; sharing plan)
+  answers the control protocol (`yard_core::share::control`) with no network. Its node starts
+  only on `init`, logged to `tailnet.log` beside it as `init <pid> <state or ->`; one started with
+  no state reports node state `node:<device>:1`, and each status while `persist-now` sits beside
+  it the next one. `login-needed` (its text is the link), `approve-needed` and `node-fails` set
+  its state, otherwise it runs as `<device>.tailnet.example`; `start-fails` exits at start and
+  `logout-fails` refuses a logout. The fake `security` keeps generic passwords in
+  `keychain.json` beside it and takes `add-generic-password` only through `-i` on stdin, so a
+  share's node state in an argument fails a test; `fake-keychain-locked` makes such a write do
+  nothing and still exit 0, as a locked keychain does.
 - Recipe engines in tests (recipes plan): `Fixture::add_recipe(key, text)` writes
   `engines/<key>.toml`, and `Fixture::add_fake_formula(formula)` makes a keg whose
   `bin/fake-service` is the fake as any recipe program: it listens on every `127.0.0.1:<port>`,

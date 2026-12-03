@@ -43,8 +43,12 @@ pub struct DaemonOptions {
     pub port_scan_interval: Duration,
     /// The `yard-shim` binary `bin/` links to; `None` leaves `bin/` alone.
     pub shim: Option<PathBuf>,
-    /// `/usr/bin/security`, which `ca.info` asks whether the login keychain trusts the CA.
+    /// `/usr/bin/security`, which `ca.info` asks whether the login keychain trusts the CA, and
+    /// which keeps each share's node state in the login keychain.
     pub security: PathBuf,
+    /// The `yard-tailnet` binary each share's unit runs, installed beside yardd; `None` shares
+    /// nothing (sharing spec §6).
+    pub tailnet: Option<PathBuf>,
     /// The port each service is offered first, keyed `mysql`, `postgres`, `redis`, `minio`
     /// and `minio-console`. `None` is the engine table's (3306, 5432, 6379, 9000, 9001);
     /// tests set every one from `free_port()`, so they never bind a real database's port.
@@ -90,6 +94,7 @@ impl DaemonOptions {
             // Installed next to yardd.
             shim: std::env::current_exe().ok().and_then(|exe| Some(exe.parent()?.join("yard-shim"))),
             security: PathBuf::from("/usr/bin/security"),
+            tailnet: std::env::current_exe().ok().and_then(|exe| Some(exe.parent()?.join("yard-tailnet"))),
             usual_ports: None,
             app_dirs: app_dirs(),
             sleep: SleepConfig::production(),
@@ -129,6 +134,12 @@ pub struct Context {
     pub tunnels: Arc<tunnel::Runtime>,
     /// `DaemonOptions.tunnel_ready_wait`.
     pub tunnel_ready_wait: Duration,
+    /// What running shares said; the monitor keeps it.
+    pub shares: Arc<crate::share::Runtime>,
+    /// Where each share's node state is kept: the login keychain through `security`.
+    pub node_store: Arc<dyn crate::share::keychain::NodeStore>,
+    /// `DaemonOptions.tailnet`.
+    pub tailnet: Option<PathBuf>,
     /// `DaemonOptions.resolve_host`.
     pub resolve_host: fn(&str) -> Option<bool>,
     /// The asks that may wait on a wake at once (`wake::WAKE_SLOTS`).
@@ -185,6 +196,7 @@ pub async fn run(opts: DaemonOptions, shutdown: impl Future<Output = ()>) -> Res
         .with_services(opts.usual_ports.clone(), opts.app_dirs.clone())
         .with_sleeper(sleeper.clone())
         .with_tunnels(tunnels.clone())
+        .with_tailnet(opts.tailnet.clone())
         .with_home(opts.home.clone())
         .with_recipe_options(opts.recipe_options()),
     );
@@ -203,6 +215,9 @@ pub async fn run(opts: DaemonOptions, shutdown: impl Future<Output = ()>) -> Res
         sleeper,
         tunnels,
         tunnel_ready_wait: opts.tunnel_ready_wait,
+        shares: Arc::new(crate::share::Runtime::default()),
+        node_store: Arc::new(crate::share::keychain::Keychain { security: opts.security.clone() }),
+        tailnet: opts.tailnet.clone(),
         db_wake_wait: opts.db_wake_wait,
         recipe_options: opts.recipe_options(),
         resolve_host: opts.resolve_host,
@@ -236,6 +251,10 @@ pub async fn run(opts: DaemonOptions, shutdown: impl Future<Output = ()>) -> Res
     for (unit, pid) in crate::tunnel::stop_orphans(&opts.paths, &ctx.brew).await {
         tracing::warn!("stopped {unit} (pid {pid}), which an earlier yardd left running");
     }
+    for (unit, pid) in crate::share::stop_orphans(&opts.paths, opts.tailnet.as_deref(), &ctx.node_store).await
+    {
+        tracing::warn!("stopped {unit} (pid {pid}), which an earlier yardd left running");
+    }
     // Every instance starts awake (M4e spec §6.4), so a list a killed yardd left is stale.
     let sleeping = opts.paths.sleeping_file();
     if let Err(e) = yard_core::generated::write_atomic(&sleeping, "") {
@@ -251,6 +270,7 @@ pub async fn run(opts: DaemonOptions, shutdown: impl Future<Output = ()>) -> Res
     let idle = sleep::spawn(ctx.clone(), opts.sleep);
     let wakes = tokio::spawn(wake::serve(wake_listener, ctx.clone()));
     let monitor = tunnel::monitor::spawn(ctx.clone(), opts.tunnel_poll);
+    let shares = crate::share::monitor::spawn(ctx.clone(), opts.tunnel_poll);
 
     rpc::server::serve(listener, ctx.clone(), shutdown).await;
 
@@ -259,6 +279,9 @@ pub async fn run(opts: DaemonOptions, shutdown: impl Future<Output = ()>) -> Res
     idle.abort();
     wakes.abort();
     monitor.abort();
+    shares.abort();
+    // Node state a share reported since the last pass is saved before its unit stops.
+    crate::share::monitor::pass(&ctx, false).await;
     let _ = std::fs::remove_file(&wake_socket);
     ctx.supervisor().shutdown().await;
     // The port goes back to the system: the next yardd asks the helper again.

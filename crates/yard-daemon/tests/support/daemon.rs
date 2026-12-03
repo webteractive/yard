@@ -45,6 +45,8 @@ pub fn options(paths: Paths, brew: &Path, helper_socket: PathBuf, resolver_dir: 
         port_scan_interval: Duration::from_millis(100),
         shim: None,
         security: PathBuf::from("/nonexistent/security"),
+        // A test that shares sets the fake.
+        tailnet: None,
         // Every engine's usual port comes from the OS, so no test binds 3306, 5432, 6379,
         // 9000 or 9001.
         usual_ports: Some({

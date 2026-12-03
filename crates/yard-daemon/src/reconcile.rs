@@ -32,7 +32,8 @@ use yard_core::ports::{DNSMASQ, DNSMASQ_PORT, NGINX_HTTP, NGINX_HTTPS, Registry}
 use yard_core::render::RenderCtx;
 use yard_core::render::dnsmasq::dnsmasq_conf;
 use yard_core::render::nginx::{
-    MailHost, TunnelListener, default_index, mail_host, nginx_main, nginx_site, service_site, setup_page,
+    MailHost, ShareListener, TunnelListener, default_index, mail_host, nginx_main, nginx_site, service_site,
+    setup_page,
 };
 use yard_core::render::php::{brew_inis, ca_bundle, ext_ini, fpm_conf, is_stale, php_fpm_env, php_ini};
 use yard_core::services::Engines;
@@ -84,6 +85,8 @@ pub struct Reconciler {
     tunnels: Arc<tunnel::Runtime>,
     /// The user's home, where emailulator's installer puts it.
     home: PathBuf,
+    /// The `yard-tailnet` binary each share's unit runs; `None` shares nothing.
+    tailnet: Option<PathBuf>,
     /// The data root, read without the state lock to find the recorded emailulator.
     paths: Paths,
     /// The last thing emailulator said, from a reconcile or the port scan.
@@ -130,6 +133,7 @@ impl Reconciler {
             sleeper: Arc::new(Sleeper::default()),
             tunnels: Arc::new(tunnel::Runtime::default()),
             home: PathBuf::new(),
+            tailnet: None,
         })
     }
 
@@ -163,6 +167,16 @@ impl Reconciler {
 
     pub fn tunnels(&self) -> &Arc<tunnel::Runtime> {
         &self.tunnels
+    }
+
+    /// The `yard-tailnet` binary shares run (`DaemonOptions.tailnet`).
+    pub fn with_tailnet(mut self, tailnet: Option<PathBuf>) -> Self {
+        self.tailnet = tailnet;
+        self
+    }
+
+    pub fn tailnet(&self) -> Option<&Path> {
+        self.tailnet.as_deref()
     }
 
     /// The user's home, where emailulator's installer puts it.
@@ -553,6 +567,18 @@ impl Reconciler {
             &is_free,
             &mut report.warnings,
         );
+        // Shares after tunnels: neither one's entries are the other's to keep or drop. A
+        // share's WireGuard port is UDP on every interface.
+        let is_free_udp = |p: u16| own.contains(&p) || probe::is_free(p, Proto::Udp);
+        let shares = crate::share::settle_ports(
+            &sites_cfg,
+            &resolution.sites,
+            self.tailnet.as_deref(),
+            &mut registry,
+            &is_free,
+            &is_free_udp,
+            &mut report.warnings,
+        );
 
         // 4. Issue the certificates secured sites need, which `nginx -t` loads.
         let paths = state.paths.clone();
@@ -610,8 +636,11 @@ impl Reconciler {
                 port: t.origin_port,
                 real_ip_header: tunnel::provider().real_ip_header(),
             });
-            rendered
-                .insert(paths.nginx_site(&site.name), nginx_site(&ctx, site, wake, listener.as_ref(), None));
+            let share = shares.get(&site.name).filter(|s| !s.stopped).map(|s| ShareListener { port: s.port });
+            rendered.insert(
+                paths.nginx_site(&site.name),
+                nginx_site(&ctx, site, wake, listener.as_ref(), share.as_ref()),
+            );
             if site.needs_setup() {
                 rendered.insert(paths.nginx_setup_page(&site.name), setup_page(&ctx, site));
             }
@@ -687,8 +716,17 @@ impl Reconciler {
             rendered.insert(paths.nginx_service(EMAILULATOR), mail_host(&ctx, &host));
         }
         tunnel::render(&paths, &tunnels, &mut rendered);
-        prepare_dirs(&paths, &resolution.sites, &inis, &engines, &services_cfg, serve_mail, &tunnels)
-            .map_err(io_error)?;
+        prepare_dirs(
+            &paths,
+            &resolution.sites,
+            &inis,
+            &engines,
+            &services_cfg,
+            serve_mail,
+            &tunnels,
+            &shares,
+        )
+        .map_err(io_error)?;
 
         // 6. Write.
         let mut hashes = state.hashes.clone();
@@ -877,6 +915,9 @@ impl Reconciler {
             tunnel::units(&paths, &state.brew, &self.home, &tunnels, &changed);
         desired.extend(tunnel_units);
         restart.extend(tunnel_restarts);
+        if let Some(tailnet) = &self.tailnet {
+            desired.extend(crate::share::units(&paths, tailnet, &shares));
+        }
         if !existing.contains("nginx")
             && let Some(pid) = self.nginx.stop_orphan().await
         {
@@ -971,6 +1012,7 @@ impl Reconciler {
             left_out,
             emailulator: state.emailulator.clone(),
             tunnels,
+            shares,
             php_ca: ca_inputs.map(|ca| ca.sources),
         };
         *self.published.write().unwrap_or_else(|e| e.into_inner()) = Some(snapshot.clone());
@@ -1065,7 +1107,8 @@ fn inherited_ports(snapshot: Option<&Snapshot>) -> Vec<u16> {
 }
 
 /// The supervised unit behind a registry entry: nginx owns both nginx ports and each tunnel's
-/// listener (`nginx-tunnel-<site>`), and an instance's other ports (`minio-console`,
+/// and share's listener (`nginx-tunnel-<site>`, `nginx-share-<site>`), a share's WireGuard port
+/// is its unit's (`share-<site>`), and an instance's other ports (`minio-console`,
 /// `<instance>-<port name>`) belong to the instance, the longest name that fits.
 pub fn port_owner<'a>(entry: &'a str, services: &ServicesConfig) -> &'a str {
     owner_among(entry, &services.services.keys().map(String::as_str).collect::<Vec<_>>())
@@ -1075,7 +1118,9 @@ pub fn port_owner<'a>(entry: &'a str, services: &ServicesConfig) -> &'a str {
 pub fn owner_among<'a>(entry: &'a str, instances: &[&str]) -> &'a str {
     match entry {
         NGINX_HTTP | NGINX_HTTPS => "nginx",
-        _ if entry.starts_with("nginx-tunnel-") => "nginx",
+        _ if entry.starts_with("nginx-tunnel-") || entry.starts_with("nginx-share-") => "nginx",
+        // No instance key starts with share- (it is reserved), but one named `share` would.
+        _ if entry.starts_with(yard_core::share::UNIT_PREFIX) => entry,
         _ if instances.contains(&entry) => entry,
         _ => instances
             .iter()
@@ -1368,6 +1413,7 @@ fn subdirs(dir: &Path) -> Vec<PathBuf> {
 
 /// Directories nginx and the units write into, and the user-owned files the generated
 /// configs include, which must exist before `nginx -t` or a unit starts.
+#[allow(clippy::too_many_arguments)]
 fn prepare_dirs(
     paths: &Paths,
     sites: &[SiteInfo],
@@ -1376,6 +1422,7 @@ fn prepare_dirs(
     services: &ServicesConfig,
     mail: bool,
     tunnels: &BTreeMap<String, tunnel::Planned>,
+    shares: &BTreeMap<String, crate::share::Planned>,
 ) -> std::io::Result<()> {
     for dir in [
         paths.logs_dir(),
@@ -1398,6 +1445,16 @@ fn prepare_dirs(
             "# USER-OWNED — Yard never writes this file. Included only in {site}'s tunnel listener.\n"
         );
         generated::ensure_user_file(&paths.tunnel_override(site), &header)?;
+    }
+    // tsnet's state directory holds the device's certificate and its key (sharing spec §6).
+    for site in shares.keys() {
+        for dir in [paths.root().join("tailnet"), paths.tailnet_dir(site)] {
+            std::fs::create_dir_all(&dir)?;
+            std::fs::set_permissions(
+                &dir,
+                <std::fs::Permissions as std::os::unix::fs::PermissionsExt>::from_mode(0o700),
+            )?;
+        }
     }
     if mail {
         // mail.<tld>'s block includes the override a site named mail would have.

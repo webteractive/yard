@@ -111,6 +111,15 @@ impl Fixture {
         bin.parent().unwrap().to_path_buf()
     }
 
+    /// The fake `yard-tailnet` beside a stand-in yardd; its switches (`login-needed`,
+    /// `approve-needed`, `node-fails`, `start-fails`, `persist-now`, `logout-fails`) and its
+    /// `tailnet.log` live in the returned binary's directory.
+    pub fn add_tailnet(&self) -> PathBuf {
+        let bin = self.brew.path().join("tailnet/yard-tailnet");
+        place(&bin, |dst| symlink(&self.fake, dst));
+        bin
+    }
+
     pub fn add_fnm(&self) {
         place(&self.brew.path().join("bin/fnm"), |dst| symlink(&self.fake, dst));
     }
