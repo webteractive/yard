@@ -1519,6 +1519,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "yard-tailnet"
+version = "0.1.11"
+dependencies = [
+ "base64",
+ "libc",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "yard-core",
+]
+
+[[package]]
 name = "yasna"
 version = "0.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
