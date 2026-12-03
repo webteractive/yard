@@ -287,7 +287,8 @@ yard unshare blog --keep-device   # stops it, keeping the device signed in for n
   two random words and six characters by default; `--name` puts your own first part in it instead.
   Public DNS does not resolve the name, and the address behind it is a tailnet one.
 - **The tailnet needs MagicDNS and HTTPS certificates on** (DNS page of the admin console). Without
-  them the share fails, and `yard doctor` says why.
+  them the share fails, and `yard doctor` says why; once they are on it starts serving by itself
+  within 10 seconds.
 - **Nothing is installed on this Mac's network.** The device's WireGuard socket (a fixed UDP port
   from `yard ports`) is the only thing outside loopback; you do not need the Tailscale app, and
   Yard never touches its settings. The device's key lives in your login keychain

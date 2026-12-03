@@ -34,6 +34,8 @@ pub struct Config {
     pub origin: u16,
     /// How often to look for the node running before listening.
     pub dns_wait: Duration,
+    /// How long to wait before trying a listen that failed again.
+    pub listen_retry: Duration,
 }
 
 impl TailnetNode for crate::Node {
@@ -236,21 +238,27 @@ async fn listen_when_running(node: Arc<dyn TailnetNode>, shared: Arc<Mutex<Share
         }
         tokio::time::sleep(config.dns_wait).await;
     }
+    // A listen fails when the tailnet has HTTPS certificates or MagicDNS off; the share reports
+    // failed with tsnet's reason and tries again, so turning them on needs no restart.
     for (port, tls) in [(443, true), (80, false)] {
-        let asked = node.clone();
-        let listened = tokio::task::spawn_blocking(move || asked.listen(port, tls))
-            .await
-            .unwrap_or_else(|e| Err(e.to_string()));
-        match listened {
-            Ok(listener) => {
-                eprintln!("yard-tailnet: listening on the tailnet on {port}");
-                accept_loop(listener, port, shared.clone(), config.clone());
-            }
-            Err(reason) => {
-                let reason = format!("listening on {port} failed: {reason}");
-                eprintln!("yard-tailnet: {reason}");
-                shared.lock().await.failed = Some(reason);
-                return;
+        loop {
+            let asked = node.clone();
+            let listened = tokio::task::spawn_blocking(move || asked.listen(port, tls))
+                .await
+                .unwrap_or_else(|e| Err(e.to_string()));
+            match listened {
+                Ok(listener) => {
+                    eprintln!("yard-tailnet: listening on the tailnet on {port}");
+                    shared.lock().await.failed = None;
+                    accept_loop(listener, port, shared.clone(), config.clone());
+                    break;
+                }
+                Err(reason) => {
+                    let reason = format!("listening on {port} failed: {reason}");
+                    eprintln!("yard-tailnet: {reason}; trying again in {}s", config.listen_retry.as_secs());
+                    shared.lock().await.failed = Some(reason);
+                    tokio::time::sleep(config.listen_retry).await;
+                }
             }
         }
     }
@@ -365,10 +373,33 @@ mod tests {
         started_with: Mutex<Option<Option<Vec<u8>>>>,
         persist: Mutex<u64>,
         logged_out: Mutex<bool>,
+        /// Reports running, and fails this many listens before one succeeds.
+        running: bool,
+        listen_fails: Mutex<u32>,
+        listens: Mutex<Vec<u16>>,
+    }
+
+    /// A listener nobody visits: its accept blocks until the test ends.
+    struct Quiet;
+
+    impl Accept for Quiet {
+        fn accept(&self) -> Result<(OwnedFd, String), String> {
+            loop {
+                std::thread::sleep(Duration::from_secs(3600));
+            }
+        }
     }
 
     impl TailnetNode for Arc<Fake> {
         fn status(&self) -> Result<RawStatus, String> {
+            if self.running {
+                return Ok(RawStatus {
+                    backend_state: "Running".into(),
+                    auth_url: String::new(),
+                    dns_name: "awesome-squid-k7m2q9.tailnet.example.".into(),
+                    key_expiry: None,
+                });
+            }
             Ok(RawStatus {
                 backend_state: "NeedsLogin".into(),
                 auth_url: "https://login.tailscale.com/a/1f2e".into(),
@@ -380,8 +411,14 @@ mod tests {
             let seq = *self.persist.lock().unwrap();
             (seq > after).then(|| (seq, format!("blob{seq}").into_bytes()))
         }
-        fn listen(&self, _port: u16, _tls: bool) -> Result<Box<dyn Accept>, String> {
-            Err("not in tests".into())
+        fn listen(&self, port: u16, _tls: bool) -> Result<Box<dyn Accept>, String> {
+            self.listens.lock().unwrap().push(port);
+            let mut fails = self.listen_fails.lock().unwrap();
+            if *fails > 0 {
+                *fails -= 1;
+                return Err("tsnet: you must enable HTTPS in the admin panel to proceed".into());
+            }
+            Ok(Box::new(Quiet))
         }
         fn logout(&self) -> Result<(), String> {
             *self.logged_out.lock().unwrap() = true;
@@ -409,7 +446,12 @@ mod tests {
             })
         };
         let control = bind(&sock).unwrap();
-        tokio::spawn(serve(control, starter, Config { origin: 1, dns_wait: Duration::from_millis(50) }));
+        let config = Config {
+            origin: 1,
+            dns_wait: Duration::from_millis(50),
+            listen_retry: Duration::from_millis(100),
+        };
+        tokio::spawn(serve(control, starter, config));
         let conn = BufReader::new(UnixStream::connect(&sock).await.unwrap());
         use std::os::unix::fs::PermissionsExt;
         assert_eq!(std::fs::metadata(&sock).unwrap().permissions().mode() & 0o777, 0o600);
@@ -447,6 +489,32 @@ mod tests {
         ask(&mut conn, &Request::Saved { seq: 3 }).await;
         let Reply::Status(s) = ask(&mut conn, &Request::Status).await else { panic!() };
         assert_eq!(s.persist, None);
+    }
+
+    #[tokio::test]
+    async fn a_failed_listen_is_tried_again_until_it_works() {
+        // HTTPS turned on in the admin console after the share started: the device recovers
+        // without a restart.
+        let fake = Arc::new(Fake { running: true, listen_fails: Mutex::new(2), ..Fake::default() });
+        let (_dir, mut conn) = started(fake.clone()).await;
+        ask(&mut conn, &Request::Init { state: None }).await;
+        let mut failed_seen = false;
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        loop {
+            let Reply::Status(s) = ask(&mut conn, &Request::Status).await else { panic!() };
+            match &s.state {
+                NodeState::Failed { reason } => {
+                    assert!(reason.contains("enable HTTPS"), "{reason}");
+                    failed_seen = true;
+                }
+                NodeState::Running if failed_seen => break,
+                _ => {}
+            }
+            assert!(std::time::Instant::now() < deadline, "still {:?}", s.state);
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        let listens = fake.listens.lock().unwrap().clone();
+        assert_eq!(listens, [443, 443, 443, 80], "443 is retried, then 80 opens");
     }
 
     #[tokio::test]

@@ -91,7 +91,11 @@ async fn run(args: Args) -> ExitCode {
         let start = StartArgs { hostname: &device, dir: &dir, udp_port, state: state.as_deref() };
         Node::start(&start).map(|n| Box::new(n) as Box<dyn TailnetNode>).map_err(|e| e.0)
     });
-    let config = Config { origin: args.origin, dns_wait: Duration::from_secs(1) };
+    let config = Config {
+        origin: args.origin,
+        dns_wait: Duration::from_secs(1),
+        listen_retry: Duration::from_secs(10),
+    };
     tokio::select! {
         () = serve::serve(control, starter, config) => {}
         _ = term.recv() => eprintln!("yard-tailnet: stopping"),

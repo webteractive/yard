@@ -331,6 +331,8 @@ Built on main from `docs/superpowers/plans/2026-12-03-yard-share.md`, with proto
   Go 1.27.4; `build.rs` asks for that and runs Go with `GOTOOLCHAIN=local`.
 - **The tailnet must have MagicDNS and HTTPS certificates on:** tsnet's `ListenTLS` refuses
   otherwise, and the share reports `failed` with tsnet's reason (doctor and `yard share` show it).
+  `yard-tailnet` tries the listen again every 10 s, so turning them on needs no restart (found by
+  the final review: the first build gave up, and nothing short of `yard unshare` recovered it).
 - **Sign-in links never reach a log:** the Go side replaces any link on Tailscale's login host, in
   any case or scheme, and any control server's `/a/` link, before tsnet's lines reach the unit's log.
 - **Port 80 redirects only to the device's own name;** until the device has a valid DNS name a
