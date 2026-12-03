@@ -2,6 +2,9 @@
 //! archive, and the `yard-tailnet` process's parts (`proxy`, `redirect`, `serve`).
 
 mod ffi;
+pub mod proxy;
+pub mod redirect;
+pub mod serve;
 
 use serde::Deserialize;
 use std::ffi::{CStr, CString};
@@ -52,8 +55,8 @@ pub struct StartArgs<'a> {
     pub state: Option<&'a [u8]>,
 }
 
-/// tsnet's status, as the binding reports it.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+/// tsnet's status, as the binding reports it. Its Debug leaves out the sign-in link.
+#[derive(Clone, PartialEq, Eq, Deserialize)]
 pub struct RawStatus {
     pub backend_state: String,
     #[serde(default)]
@@ -62,6 +65,17 @@ pub struct RawStatus {
     pub dns_name: String,
     #[serde(default)]
     pub key_expiry: Option<String>,
+}
+
+impl std::fmt::Debug for RawStatus {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RawStatus")
+            .field("backend_state", &self.backend_state)
+            .field("auth_url", &if self.auth_url.is_empty() { "" } else { "<login link>" })
+            .field("dns_name", &self.dns_name)
+            .field("key_expiry", &self.key_expiry)
+            .finish()
+    }
 }
 
 /// One tsnet node. Closed on drop.
@@ -153,6 +167,18 @@ mod tests {
         let args = StartArgs { hostname: "", dir: dir.path(), udp_port: 0, state: None };
         let e = Node::start(&args).err().expect("an empty hostname is refused");
         assert!(e.0.contains("hostname is empty"), "{e}");
+    }
+
+    #[test]
+    fn a_status_never_prints_its_login_link() {
+        let raw = RawStatus {
+            backend_state: "NeedsLogin".into(),
+            auth_url: "https://login.tailscale.com/a/1f2e".into(),
+            dns_name: String::new(),
+            key_expiry: None,
+        };
+        let shown = format!("{raw:?}");
+        assert!(!shown.contains("1f2e") && shown.contains("NeedsLogin"), "{shown}");
     }
 
     #[test]

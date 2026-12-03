@@ -1,5 +1,6 @@
 //! Shares (tailnet sharing spec): device names, the names of a share's unit and port entries.
 
+pub mod control;
 pub mod words;
 
 /// Every share unit's name starts with this; it is also the WireGuard port entry's prefix.
