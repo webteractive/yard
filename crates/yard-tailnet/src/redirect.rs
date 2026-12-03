@@ -4,9 +4,13 @@
 pub const MAX_LINE: usize = 8192;
 
 /// The 308 for a request head that holds at least its request line, or `None` while the line
-/// has not ended within [`MAX_LINE`] bytes (the caller reads more, or drops the visitor). A
+/// has not ended within [`MAX_LINE`] bytes (the caller reads more, or drops the visitor), and
+/// `None` while the device has no DNS name: a redirect is only ever to the device itself. A
 /// target that is not a plain path redirects to the root.
 pub fn response(head: &[u8], dns_name: &str) -> Option<Vec<u8>> {
+    if !yard_core::tunnel::valid_host(dns_name) {
+        return None;
+    }
     let end = head.iter().take(MAX_LINE).position(|&b| b == b'\n')?;
     let line = &head[..end];
     let target = line
@@ -44,6 +48,14 @@ mod tests {
         ] {
             let r = String::from_utf8(response(head, "d.example").unwrap()).unwrap();
             assert!(r.contains("\r\nLocation: https://d.example/\r\n"), "{r}");
+        }
+    }
+
+    #[test]
+    fn redirect_needs_the_devices_name() {
+        // With no name yet, "https://" + "//evil.example/" would send a visitor elsewhere.
+        for name in ["", "evil.example/x", "a b", "d.example\r\nSet-Cookie: x"] {
+            assert!(response(b"GET //evil.example/ HTTP/1.1\r\n\r\n", name).is_none(), "{name:?}");
         }
     }
 

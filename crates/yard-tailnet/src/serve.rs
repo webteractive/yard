@@ -231,7 +231,7 @@ async fn listen_when_running(node: Arc<dyn TailnetNode>, shared: Arc<Mutex<Share
             && node_state(&raw) == NodeState::Running
         {
             let name = raw.dns_name.trim_end_matches('.').to_string();
-            shared.lock().await.dns_name = Some(name);
+            shared.lock().await.dns_name = Some(name).filter(|n| !n.is_empty());
             break;
         }
         tokio::time::sleep(config.dns_wait).await;
@@ -300,6 +300,9 @@ async fn forward(mut visitor: UnixStream, address: &str, port: u16, origin: u16)
 }
 
 async fn redirect(mut visitor: UnixStream, dns_name: &str) {
+    if !yard_core::tunnel::valid_host(dns_name) {
+        return;
+    }
     let mut head = Vec::new();
     let mut buf = [0u8; 1024];
     let read = tokio::time::timeout(Duration::from_secs(10), async {
