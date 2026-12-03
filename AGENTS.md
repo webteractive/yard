@@ -282,6 +282,15 @@ from M6, `Yard.app` (Rust, GPUI) are pure JSON-RPC clients of the daemon.
   reach self-update once the user answers yes. Before it, on the Mac mini, `e2e-db.sh`,
   `e2e-composer.sh` (against f3d89f2) and `checklist.sh` (76/77, O1 only for a bundle older than
   HEAD) passed (maintainer approved the runs).
+- Tailnet sharing (maintainer, 2026-11-25): `yard share <site>` opens a site from the
+  maintainer's other devices over his tailnet, private and never on the internet, at
+  `https://<adjective>-<animal>-<hash>.<tailnet>.ts.net` (`--name` replaces the words), with a
+  real certificate so passkeys and Secure cookies work. Each shared site is its own tailnet
+  device, run by a `yard-tailnet` unit built from Yard's own Rust binding over Tailscale's Go
+  `tsnet` (Go becomes a build dependency). It is its own command, not a tunnel provider: a
+  tunnel is public. Designed in `docs/superpowers/specs/2026-11-25-yard-tailnet-sharing-design.md`
+  (approved 2026-12-03) and planned in `docs/superpowers/plans/2026-12-03-yard-share.md`
+  (approved 2026-12-03, run natively, its final review native too).
 - PHP trusts Yard's CA (maintainer, 2026-11-17, from a cURL error 60 found moving the main Mac's
   Herd sites): reconcile writes `php/<v>/ca-bundle.pem` (brew's `ca-certificates` and
   `yard-ca.pem`) once a CA exists, and Yard's `php.ini` names it as `openssl.cafile` and

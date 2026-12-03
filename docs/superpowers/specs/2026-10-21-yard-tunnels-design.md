@@ -478,6 +478,11 @@ cloudflared first and alone in M5.
 
   The trait is designed around cloudflared alone and must not grow features for these two
   before they are planned. Their specs may change the trait.
+- **Private sharing is not a tunnel.** Opening a site from the maintainer's own devices over
+  his tailnet (private, never on the internet) is `yard share`, designed apart in
+  `2026-11-25-yard-tailnet-sharing-design.md` (maintainer, 2026-11-25: a tunnel is for public
+  consumption). It shares no code path with this seam. Tailscale Funnel above stays a possible
+  public provider; that spec's `yard-tailnet` binary could carry it, but nothing is planned.
 
 ## 8. DNS routing and cleanup
 
