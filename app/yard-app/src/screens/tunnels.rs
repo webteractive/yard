@@ -1,10 +1,13 @@
-//! Tunnels (M6 design §8.2): sites shared through Cloudflare, and the domains for named tunnels.
+//! Tunnels (M6 design §8.2): sites on the internet through Cloudflare, at public URLs, and the
+//! domains for named tunnels.
 
-use super::{errors, quick};
+use super::forms::{close, field};
+use super::{errors, quick, value};
 use crate::env::AppEnv;
 use crate::platform::open::Opener;
 use crate::runner::ActionId;
 use crate::widgets::button::{Button, ButtonStyle};
+use crate::widgets::form::Form;
 use crate::widgets::table::{Column, Row, Table};
 use crate::widgets::theme::Typography;
 use gpui::{AnyElement, App, IntoElement, ParentElement, PromptLevel, Styled, Window, div, px};
@@ -40,15 +43,15 @@ pub fn dns_left_note(removed: &TunnelRemoved) -> Option<YardError> {
     )
 }
 
-/// Stops sharing `site` (`keep_tunnel` keeps a named tunnel's Cloudflare tunnel); DNS records the
+/// Stops `site`'s tunnel (`keep_tunnel` keeps a named tunnel's Cloudflare tunnel); DNS records the
 /// stop left stay beside the tunnels as what to delete (`tunnel:<site>:dns`).
-pub fn stop_sharing(env: &AppEnv, site: String, keep_tunnel: bool, cx: &mut App) {
+pub fn stop(env: &AppEnv, site: String, keep_tunnel: bool, cx: &mut App) {
     let task = env.runner.update(cx, |r, cx| {
         r.run_job(
             ActionId(format!("tunnel:{site}:stop")),
             api::TUNNELS_REMOVE,
             TunnelRemoveParams { site: site.clone(), keep_tunnel },
-            format!("Stop sharing {site}"),
+            format!("Stop {site}'s tunnel"),
             cx,
         )
     });
@@ -66,10 +69,10 @@ pub fn stop_sharing(env: &AppEnv, site: String, keep_tunnel: bool, cx: &mut App)
     .detach();
 }
 
-/// Shares `site`: a quick tunnel, or a named one at `host` under a set-up domain. A host that
-/// already has a DNS record (`TUNNEL_DNS_EXISTS`) asks whether to overwrite it, and shares again
-/// with `overwrite_dns`.
-pub fn share(
+/// Puts `site` on the internet: a quick tunnel, or a named one at `host` under a set-up domain. A
+/// host that already has a DNS record (`TUNNEL_DNS_EXISTS`) asks whether to overwrite it, and
+/// tries again with `overwrite_dns`.
+pub fn start(
     env: &AppEnv,
     site: String,
     host: Option<String>,
@@ -78,8 +81,8 @@ pub fn share(
     cx: &mut App,
 ) {
     let title = match &host {
-        Some(h) => format!("Share {site} as {h}"),
-        None => format!("Share {site}"),
+        Some(h) => format!("Tunnel {site} as {h} (public)"),
+        None => format!("Tunnel {site} (public)"),
     };
     let params = TunnelAddParams {
         site: site.clone(),
@@ -89,7 +92,7 @@ pub fn share(
         overwrite_dns,
     };
     let task = env.runner.update(cx, |r, cx| {
-        r.run_job(ActionId(format!("tunnel:{site}:share")), api::TUNNELS_ADD, params, title, cx)
+        r.run_job(ActionId(format!("tunnel:{site}:start")), api::TUNNELS_ADD, params, title, cx)
     });
     let env = env.clone();
     window
@@ -111,7 +114,7 @@ pub fn share(
                 return;
             };
             if answer.await == Ok(0) {
-                let _ = cx.update(|window, cx| share(&env, site, host, true, window, cx));
+                let _ = cx.update(|window, cx| start(&env, site, host, true, window, cx));
             }
         })
         .detach();
@@ -148,18 +151,18 @@ pub fn tunnels(env: &AppEnv, _window: &mut Window, cx: &mut App) -> AnyElement {
                 );
         }
         actions = actions.child(
-            Button::new(format!("tunnel:{}:stop", t.site), "Stop sharing").small()
+            Button::new(format!("tunnel:{}:stop", t.site), "Stop tunnel").small()
                 .style(ButtonStyle::Destructive)
                 .on_click(move |_, window, cx| {
                     if !named {
-                        stop_sharing(&e, site.clone(), false, cx);
+                        stop(&e, site.clone(), false, cx);
                         return;
                     }
                     let answer = window.prompt(
                         PromptLevel::Warning,
-                        &format!("Stop sharing {site}?"),
+                        &format!("Stop the tunnel for {site}?"),
                         Some("Yard deletes the Cloudflare tunnel it made for it, unless you keep it for later."),
-                        &["Stop sharing", "Keep the Cloudflare tunnel", "Cancel"],
+                        &["Stop tunnel", "Keep the Cloudflare tunnel", "Cancel"],
                         cx,
                     );
                     let (env, site) = (e.clone(), site.clone());
@@ -169,7 +172,7 @@ pub fn tunnels(env: &AppEnv, _window: &mut Window, cx: &mut App) -> AnyElement {
                             Ok(1) => true,
                             _ => return,
                         };
-                        cx.update(|cx| stop_sharing(&env, site, keep, cx));
+                        cx.update(|cx| stop(&env, site, keep, cx));
                     })
                     .detach();
                 }),
@@ -187,7 +190,7 @@ pub fn tunnels(env: &AppEnv, _window: &mut Window, cx: &mut App) -> AnyElement {
     });
     let table = Table::new("tunnels", columns(), rows.collect())
         .actions(250.)
-        .empty("No tunnels. Share a site to get a public URL.", None);
+        .empty("No tunnels. Tunnel a site to get a public URL.", None);
     let domain_rows = domains.iter().map(|d| {
         let (e, name) = (env.clone(), d.domain.clone());
         Row::new(
@@ -240,9 +243,34 @@ pub fn tunnels(env: &AppEnv, _window: &mut Window, cx: &mut App) -> AnyElement {
 pub fn actions(env: &AppEnv) -> Vec<AnyElement> {
     let env = env.clone();
     vec![
-        Button::new("tunnels:share", "Share…")
+        Button::new("tunnels:new", "Tunnel…")
             .style(ButtonStyle::Primary)
-            .on_click(move |_, _, cx| super::forms::open(&env, super::forms::Inline::Share, cx))
+            .on_click(move |_, _, cx| super::forms::open(&env, super::forms::Inline::Tunnel, cx))
             .into_any_element(),
     ]
+}
+
+/// Tunnel…'s sheet: a quick tunnel, or a host on a domain set up for named tunnels.
+pub fn sheet(env: &AppEnv, cx: &mut App) -> Form {
+    let site = field(env, "tunnel:new:site", "Site to put on the internet", "blog", cx);
+    let host = field(env, "tunnel:new:host", "Host on your domain", "blog.example.com", cx);
+    let (e1, s1) = (env.clone(), site.clone());
+    let (e2, s2, h2) = (env.clone(), site.clone(), host.clone());
+    Form::new("sheet:tunnel", "Put a site on the internet")
+        .field(site)
+        .field(host)
+        .field(crate::widgets::bar().child(Button::new("tunnel:new:named", "Tunnel on my domain").on_click(
+            move |_, window, cx| {
+                if let (Some(site), Some(host)) = (value(&s2, cx), value(&h2, cx)) {
+                    start(&e2, site, Some(host), false, window, cx);
+                    close(&e2, cx);
+                }
+            },
+        )))
+        .submit("Start quick tunnel", false, move |_, window, cx| {
+            if let Some(site) = value(&s1, cx) {
+                start(&e1, site, None, false, window, cx);
+                close(&e1, cx);
+            }
+        })
 }

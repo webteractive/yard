@@ -60,8 +60,9 @@ pub fn title_elsewhere(job_id: &str) -> String {
         "service-add" => "Add a service",
         "node-install" => "Install Node",
         "node-uninstall" => "Remove Node",
-        "tunnel-add" => "Share a site",
-        "tunnel-remove" => "Stop sharing a site",
+        "tunnel-add" => "Start a tunnel",
+        "tunnel-remove" => "Stop a tunnel",
+        "share-remove" => "Stop sharing a site on your tailnet",
         "tunnel-login" => "Sign in to Cloudflare",
         "source-trust" => "Trust a formula",
         "source-untrust" => "Untrust a formula",
@@ -280,6 +281,16 @@ mod tests {
         }
         let lines = &s.jobs()[0].lines;
         assert_eq!((lines.len(), lines.front().map(String::as_str)), (2000, Some("100")));
+    }
+
+    #[test]
+    fn tunnel_and_share_jobs_keep_their_words() {
+        assert_eq!(title_elsewhere("tunnel-add-1"), "Start a tunnel (started elsewhere)");
+        assert_eq!(title_elsewhere("tunnel-remove-1"), "Stop a tunnel (started elsewhere)");
+        assert_eq!(
+            title_elsewhere("share-remove-1"),
+            "Stop sharing a site on your tailnet (started elsewhere)"
+        );
     }
 
     #[test]

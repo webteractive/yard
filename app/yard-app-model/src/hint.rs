@@ -18,6 +18,8 @@ pub enum Screen {
     /// Every runtime, and the recipes that did not load (runtimes spec §13).
     Runtimes,
     Tunnels,
+    /// Sites shared on the tailnet (sharing spec §5.1).
+    Shares,
     Ports,
     Logs(Option<String>),
     Doctor,
@@ -164,6 +166,8 @@ impl HintAction {
             ["yard", "service", "logs", i] if is_name(i) => HintAction::GoTo(Screen::Logs(Some(owned(i)))),
             ["yard", "doctor"] => HintAction::GoTo(Screen::Doctor),
             ["yard", "services"] => HintAction::GoTo(Screen::Services(None)),
+            ["yard", "share" | "unshare", site] if is_name(site) => HintAction::GoTo(Screen::Shares),
+            ["yard", "shares"] => HintAction::GoTo(Screen::Shares),
             ["yard", "info"] => HintAction::GoTo(Screen::Sites(None)),
             ["yard", "info", site] if is_name(site) => HintAction::GoTo(Screen::Sites(Some(owned(site)))),
             ["yard", "service", "port", i, p] if is_name(i) && is_placeholder(p) => {
@@ -278,6 +282,11 @@ mod tests {
         assert_eq!(p("yard service logs mysql-8.4"), HintAction::GoTo(Screen::Logs(Some(s("mysql-8.4")))));
         assert_eq!(p("yard doctor"), HintAction::GoTo(Screen::Doctor));
         assert_eq!(p("yard services"), HintAction::GoTo(Screen::Services(None)));
+        // A share's sign-in link and its Unshare live on the Shares screen.
+        assert_eq!(p("yard share blog"), HintAction::GoTo(Screen::Shares));
+        assert_eq!(p("yard unshare blog"), HintAction::GoTo(Screen::Shares));
+        assert_eq!(p("yard shares"), HintAction::GoTo(Screen::Shares));
+        assert!(matches!(p("yard share blog; rm -rf ~"), HintAction::Copy(_)));
         assert_eq!(p("yard info blog"), HintAction::GoTo(Screen::Sites(Some(s("blog")))));
         assert_eq!(
             p("yard service port mysql-8.4 <port>"),

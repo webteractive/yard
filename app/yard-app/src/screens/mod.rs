@@ -7,6 +7,7 @@ pub mod node;
 pub mod php;
 pub mod ports;
 pub mod runtimes;
+pub mod shares;
 pub mod sources;
 pub mod tunnels;
 

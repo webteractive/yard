@@ -18,7 +18,7 @@ use yard_client::session::{ConnectionState, Update};
 use yard_proto::methods::DoctorParams;
 use yard_proto::{
     CaInfo, DbInstanceList, DoctorReport, ExtInfo, NodeList, PhpInfo, PortInfo, ServiceInfo, ServiceState,
-    SiteDetail, SiteInfo, SourceInfo, StatusInfo, TunnelDomain, TunnelInfo, YardError,
+    ShareInfo, SiteDetail, SiteInfo, SourceInfo, StatusInfo, TunnelDomain, TunnelInfo, YardError,
 };
 
 /// The last value of a list, the last error fetching it, whether a fetch is in flight, and when it
@@ -64,6 +64,8 @@ pub struct AppState {
     pub node: Resource<NodeList>,
     pub tunnels: Resource<Vec<TunnelInfo>>,
     pub tunnel_domains: Resource<Vec<TunnelDomain>>,
+    /// `shares.list` (protocol 2.18): the sites on the tailnet.
+    pub shares: Resource<Vec<ShareInfo>>,
     pub ports: Resource<Vec<PortInfo>>,
     pub sources: Resource<Vec<SourceInfo>>,
     pub ca: Resource<CaInfo>,
@@ -129,6 +131,7 @@ impl AppState {
                 node: Resource::default(),
                 tunnels: Resource::default(),
                 tunnel_domains: Resource::default(),
+                shares: Resource::default(),
                 ports: Resource::default(),
                 sources: Resource::default(),
                 ca: Resource::default(),
@@ -293,6 +296,14 @@ impl AppState {
                         None => list.push(t),
                     }
                 }
+                if let Some(share) = i.upsert_share
+                    && let Some(list) = self.shares.value.as_mut()
+                {
+                    match list.iter_mut().find(|x| x.site == share.site) {
+                        Some(x) => *x = share,
+                        None => list.push(share),
+                    }
+                }
                 let mut keys = i.keys;
                 if i.all_extensions {
                     keys.extend(self.extensions.keys().map(|v| ResourceKey::Extensions(v.clone())));
@@ -382,6 +393,7 @@ impl AppState {
             ResourceKey::Node => (api::NODE_LIST.name, Value::Null),
             ResourceKey::Tunnels => (api::TUNNELS_LIST.name, Value::Null),
             ResourceKey::TunnelDomains => (api::TUNNELS_DOMAINS.name, Value::Null),
+            ResourceKey::Shares => (api::SHARES_LIST.name, Value::Null),
             ResourceKey::Ports => (api::PORTS_LIST.name, Value::Null),
             ResourceKey::Sources => (api::SOURCES_LIST.name, Value::Null),
             ResourceKey::Ca => (api::CA_INFO.name, Value::Null),
@@ -412,6 +424,7 @@ impl AppState {
             ResourceKey::Node => self.node.put(answer),
             ResourceKey::Tunnels => self.tunnels.put(answer),
             ResourceKey::TunnelDomains => self.tunnel_domains.put(answer),
+            ResourceKey::Shares => self.shares.put(answer),
             ResourceKey::Ports => self.ports.put(answer),
             ResourceKey::Sources => self.sources.put(answer),
             ResourceKey::Ca => self.ca.put(answer),

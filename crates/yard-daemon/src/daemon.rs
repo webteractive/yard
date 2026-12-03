@@ -75,6 +75,19 @@ pub struct DaemonOptions {
 }
 
 impl DaemonOptions {
+    /// `YARD_TAILNET` and `YARD_SECURITY`, which a scratch yardd's checklist points at the fakes
+    /// (as `YARD_BREW_PREFIX` points it at a fake brew), so a share there never starts a real
+    /// tailnet device or writes the login keychain. `var` reads the environment.
+    pub fn with_overrides(mut self, var: impl Fn(&str) -> Option<std::ffi::OsString>) -> Self {
+        if let Some(t) = var("YARD_TAILNET") {
+            self.tailnet = Some(PathBuf::from(t));
+        }
+        if let Some(s) = var("YARD_SECURITY") {
+            self.security = PathBuf::from(s);
+        }
+        self
+    }
+
     /// How the user's recipes load.
     pub fn recipe_options(&self) -> yard_core::services::engines::LoadOptions {
         yard_core::services::engines::LoadOptions { allow_file_urls: self.allow_file_urls }
@@ -318,4 +331,24 @@ async fn claim(socket: &Path) -> Result<(), YardError> {
     }
     std::fs::remove_file(socket)
         .map_err(|e| YardError::internal(format!("cannot remove the stale {}: {e}", socket.display())))
+}
+
+#[cfg(test)]
+mod override_tests {
+    use super::*;
+
+    #[test]
+    fn env_overrides_point_at_fakes() {
+        let opts = DaemonOptions::production(Paths::new("/r"), PathBuf::from("/opt/homebrew"));
+        let vars = |k: &str| match k {
+            "YARD_TAILNET" => Some(std::ffi::OsString::from("/fake/yard-tailnet")),
+            "YARD_SECURITY" => Some(std::ffi::OsString::from("/fake/security")),
+            _ => None,
+        };
+        let o = opts.clone().with_overrides(vars);
+        assert_eq!(o.tailnet.as_deref(), Some(Path::new("/fake/yard-tailnet")));
+        assert_eq!(o.security, Path::new("/fake/security"));
+        let none = opts.clone().with_overrides(|_| None);
+        assert_eq!((none.tailnet, none.security), (opts.tailnet, opts.security));
+    }
 }

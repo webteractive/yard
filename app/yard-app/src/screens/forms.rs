@@ -1,18 +1,20 @@
-//! The sheets that replaced the screens' inline forms (spec §5 step 15): Tunnels' Share… and Add
-//! domain…, Ports' Range… and Node's Install…. Their fields keep the ids and labels they had
-//! inline, so their values survive between openings and the checklist types into them as before.
+//! The sheets that replaced the screens' inline forms (spec §5 step 15): Tunnels' Tunnel… and Add
+//! domain…, Shares' Share…, Ports' Range… and Node's Install…. Their fields keep their ids between
+//! openings, so their values survive and the checklist types into them by id.
 
 use super::{job, value};
 use crate::env::{AppEnv, Nav, Sheet};
-use crate::widgets::button::Button;
 use crate::widgets::form::Form;
 use crate::widgets::text_field::TextField;
-use gpui::{AnyElement, App, Entity, IntoElement, ParentElement, Window};
+use gpui::{AnyElement, App, Entity, IntoElement, Window};
 use yard_client::api;
 use yard_proto::methods::{NodeInstallParams, RuntimeInstallParams, TunnelDomainAddParams};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Inline {
+    /// Tunnels' Tunnel…: a public URL.
+    Tunnel,
+    /// Shares' Share…: on the tailnet only.
     Share,
     AddDomain,
     Range,
@@ -29,7 +31,7 @@ pub fn open(env: &AppEnv, kind: Inline, cx: &mut App) {
     });
 }
 
-fn close(env: &AppEnv, cx: &mut App) {
+pub(super) fn close(env: &AppEnv, cx: &mut App) {
     env.nav.update(cx, |n, cx| {
         n.sheet = None;
         cx.notify();
@@ -37,7 +39,13 @@ fn close(env: &AppEnv, cx: &mut App) {
 }
 
 /// A screen's field, shown as a sheet's: full width with its label above it.
-fn field(env: &AppEnv, id: &str, label: &str, placeholder: &str, cx: &mut App) -> Entity<TextField> {
+pub(super) fn field(
+    env: &AppEnv,
+    id: &str,
+    label: &str,
+    placeholder: &str,
+    cx: &mut App,
+) -> Entity<TextField> {
     let f = Nav::field(env, id, label, placeholder, cx);
     f.update(cx, |f, cx| {
         if f.in_sheet() {
@@ -51,28 +59,27 @@ pub fn sheet(env: &AppEnv, sheet: &Sheet, _window: &mut Window, cx: &mut App) ->
     let Sheet::Inline(kind) = sheet else { return None };
     let cancel = env.clone();
     let form = match kind {
+        Inline::Tunnel => super::tunnels::sheet(env, cx),
         Inline::Share => {
-            let site = field(env, "tunnel:share:site", "Site to share", "blog", cx);
-            let host = field(env, "tunnel:share:host", "Host on your domain", "blog.example.com", cx);
-            let (e1, s1) = (env.clone(), site.clone());
-            let (e2, s2, h2) = (env.clone(), site.clone(), host.clone());
-            Form::new("sheet:share", "Share a site")
-                .field(site)
-                .field(host)
-                .field(crate::widgets::bar().child(
-                    Button::new("tunnel:share:named", "Share on my domain").on_click(move |_, window, cx| {
-                        if let (Some(site), Some(host)) = (value(&s2, cx), value(&h2, cx)) {
-                            super::tunnels::share(&e2, site, Some(host), false, window, cx);
-                            close(&e2, cx);
-                        }
-                    }),
-                ))
-                .submit("Share (quick tunnel)", false, move |_, window, cx| {
+            let site = field(env, "share:new:site", "Site to share on your tailnet", "blog", cx);
+            let name = field(
+                env,
+                "share:new:name",
+                "Device name's first part (optional; public in certificate logs)",
+                "blog",
+                cx,
+            );
+            let (e, s1, n1) = (env.clone(), site.clone(), name.clone());
+            Form::new("sheet:share", "Share a site on your tailnet").field(site).field(name).submit(
+                "Share",
+                false,
+                move |_, _, cx| {
                     if let Some(site) = value(&s1, cx) {
-                        super::tunnels::share(&e1, site, None, false, window, cx);
-                        close(&e1, cx);
+                        super::shares::share(&e, site, value(&n1, cx), cx);
+                        close(&e, cx);
                     }
-                })
+                },
+            )
         }
         Inline::AddDomain => {
             let domain = field(env, "tunnel:domain:add", "Domain to add", "example.com", cx);

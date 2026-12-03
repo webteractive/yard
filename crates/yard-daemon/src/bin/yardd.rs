@@ -48,7 +48,7 @@ fn main() -> ExitCode {
         Ok(rt) => rt,
         Err(e) => return fail(&format!("cannot start the runtime: {e}")),
     };
-    let opts = DaemonOptions::production(paths, brew.prefix);
+    let opts = DaemonOptions::production(paths, brew.prefix).with_overrides(|k| std::env::var_os(k));
     match runtime.block_on(run(opts, terminated())) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => fail(&e.message),

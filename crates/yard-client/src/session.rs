@@ -17,7 +17,7 @@ use yard_proto::methods::HelloResult;
 use yard_proto::{ErrorCode, Event, PROTOCOL_VERSION, Topic, YardError};
 
 /// What to subscribe to on a yardd speaking `daemon`: an older yardd refuses a topic it does not
-/// know, so `tunnels` waits for 2.10 and `state` for 2.11.
+/// know, so `tunnels` waits for 2.10, `state` for 2.11 and `shares` for 2.18.
 pub fn topics_for(daemon: (u32, u32)) -> Vec<Topic> {
     let mut topics = vec![Topic::Units, Topic::Sites, Topic::Ports, Topic::Jobs];
     if daemon >= (2, 10) {
@@ -25,6 +25,9 @@ pub fn topics_for(daemon: (u32, u32)) -> Vec<Topic> {
     }
     if daemon >= (2, 11) {
         topics.push(Topic::State);
+    }
+    if daemon >= (2, 18) {
+        topics.push(Topic::Shares);
     }
     topics
 }
@@ -256,4 +259,16 @@ async fn connect(
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+#[cfg(test)]
+mod topic_tests {
+    use super::*;
+
+    #[test]
+    fn shares_wait_for_2_18() {
+        assert!(!topics_for((2, 17)).contains(&Topic::Shares), "an older yardd refuses the topic");
+        assert!(topics_for((2, 18)).contains(&Topic::Shares));
+        assert!(topics_for((2, 18)).contains(&Topic::Tunnels) && topics_for((2, 18)).contains(&Topic::State));
+    }
 }

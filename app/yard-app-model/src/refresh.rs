@@ -13,6 +13,8 @@ pub enum ResourceKey {
     Node,
     Tunnels,
     TunnelDomains,
+    /// `shares.list` (protocol 2.18).
+    Shares,
     Ports,
     Sources,
     Ca,
@@ -32,7 +34,7 @@ pub enum ResourceKey {
 pub mod invalidation {
     use super::ResourceKey;
     use std::collections::HashSet;
-    use yard_proto::{Event, TunnelInfo, UnitState};
+    use yard_proto::{Event, ShareInfo, TunnelInfo, UnitState};
 
     /// What one event asks of the app: lists to fetch again, and changes it can apply at once.
     #[derive(Debug, Clone, Default, PartialEq)]
@@ -45,6 +47,7 @@ pub mod invalidation {
         /// `status.units`, patched in place before anything is fetched.
         pub patch_unit: Option<(String, UnitState)>,
         pub upsert_tunnel: Option<TunnelInfo>,
+        pub upsert_share: Option<ShareInfo>,
     }
 
     /// What a reconcile may have changed: every list the config files decide.
@@ -55,6 +58,7 @@ pub mod invalidation {
         ResourceKey::Php,
         ResourceKey::Node,
         ResourceKey::Tunnels,
+        ResourceKey::Shares,
         ResourceKey::Ports,
         ResourceKey::Runtimes,
     ];
@@ -67,6 +71,7 @@ pub mod invalidation {
         ResourceKey::Php,
         ResourceKey::Node,
         ResourceKey::Tunnels,
+        ResourceKey::Shares,
         ResourceKey::Ports,
         ResourceKey::Sources,
         ResourceKey::TunnelDomains,
@@ -95,6 +100,8 @@ pub mod invalidation {
                     i.keys.insert(ResourceKey::Php);
                 } else if unit.starts_with("tunnel-") {
                     i.keys.insert(ResourceKey::Tunnels);
+                } else if unit.starts_with("share-") {
+                    i.keys.insert(ResourceKey::Shares);
                 }
             }
             Event::SiteAdded { .. } | Event::SiteRemoved { .. } => {
@@ -104,6 +111,7 @@ pub mod invalidation {
                 i.keys.insert(ResourceKey::Ports);
             }
             Event::TunnelChanged { tunnel } => i.upsert_tunnel = Some((**tunnel).clone()),
+            Event::ShareChanged { share } => i.upsert_share = Some((**share).clone()),
             Event::EnginesChanged => {
                 i.keys.insert(ResourceKey::Engines);
             }
@@ -197,6 +205,7 @@ mod tests {
                 ResourceKey::Php,
                 ResourceKey::Node,
                 ResourceKey::Tunnels,
+                ResourceKey::Shares,
                 ResourceKey::Ports,
                 ResourceKey::Runtimes
             ])
@@ -251,6 +260,26 @@ mod tests {
         let i = keys(&Event::TunnelChanged { tunnel: Box::new(tunnel.clone()) }, &services());
         assert_eq!(i.upsert_tunnel, Some(tunnel));
         assert!(i.keys.is_empty());
+    }
+
+    #[test]
+    fn share_changed_upserts_and_share_units_refetch_shares() {
+        let share: yard_proto::ShareInfo = serde_json::from_value(json!({
+            "site": "blog", "device": "awesome-squid-k7m2q9", "url": null, "dns_name": null,
+            "state": "needs_login", "login_url": "https://login.tailscale.com/a/1f2e", "key_expiry": null,
+            "unit": "share-blog", "port": 41000, "wg_port": 41001, "last_error": null
+        }))
+        .unwrap();
+        let i = keys(&Event::ShareChanged { share: Box::new(share.clone()) }, &services());
+        assert_eq!(i.upsert_share, Some(share));
+        assert!(i.keys.is_empty());
+        let unit = keys(
+            &Event::UnitStateChanged { unit: "share-blog".into(), state: UnitState::Running },
+            &services(),
+        );
+        assert_eq!(unit.keys, set(&[ResourceKey::Shares]));
+        assert!(set(AFTER_RECONCILE).contains(&ResourceKey::Shares));
+        assert!(set(AFTER_JOB).contains(&ResourceKey::Shares));
     }
 
     #[test]

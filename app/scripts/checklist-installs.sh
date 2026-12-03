@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
-# The M6 checklist items (plan Task 17) that install something, share a site or need a password,
-# run against a scratch yardd whose Homebrew is the test suite's fake (yard-fake-unit as brew,
-# nginx, dnsmasq, php-fpm, fnm and cloudflared): nothing is installed on this Mac, no tunnel is
-# public and no password is typed. checklist.sh covers the rest against the real kegs.
+# The M6 checklist items (plan Task 17) that install something, tunnel or share a site or need a
+# password, run against a scratch yardd whose Homebrew is the test suite's fake (yard-fake-unit as
+# brew, nginx, dnsmasq, php-fpm, fnm and cloudflared), and whose yard-tailnet and security are the
+# fakes too: nothing is installed on this Mac, no tunnel is public, no tailnet device is made, the
+# login keychain is never written and no password is typed. checklist.sh covers the rest against
+# the real kegs.
 #
 #   app/scripts/checklist-installs.sh [--keep]
 #
@@ -10,7 +12,8 @@
 # stopped before it gets a password), P2 (an install's progress, a second one waiting behind it and
 # cancelled), P3's add and remove, M5 (the Xdebug submenu follows xdebug), the trust question (a
 # formula from an untrusted tap asks, and Trust installs it), N2 (a Node install as a job), T1 and T2
-# (a quick tunnel's URL, then Stop sharing).
+# (a quick tunnel's URL, then Stop tunnel), SH1 (Share… on a site shows Sign in… while the fake
+# device needs login, then its URL) and SH2 (Unshare ends it and forgets its key).
 #
 # Needs: target/release/{yard,yardd,yard-fake-unit} (cargo build --release), app/target/Yard.app
 # (scripts/bundle.sh), jq, and Accessibility and Screen Recording for the terminal. The scratch root
@@ -109,6 +112,7 @@ EOF
 # minio/stable is not; xdebug is an extension formula; each install takes 2 s (20 s for P2).
 place() { mkdir -p "$(dirname "$brew_dir/$1")" && ln -sf "$fake_bin" "$brew_dir/$1"; }
 for bin in bin/brew bin/fnm opt/nginx/bin/nginx opt/dnsmasq/sbin/dnsmasq opt/cloudflared/bin/cloudflared \
+  tailnet/yard-tailnet security/security \
   opt/php@8.4/sbin/php-fpm opt/php@8.4/bin/php opt/php@8.4/bin/pecl opt/php@8.4/bin/phpize opt/php@8.4/bin/php-config; do
   place "$bin"
 done
@@ -123,7 +127,8 @@ echo '[{"name":"minio","full_name":"minio/stable/minio","tap":"minio/stable","al
 yardd_pid=""
 app_pid=""
 start_yardd() {
-  YARD_BREW_PREFIX="$brew_dir" "$yardd_bin" --root "$root" >>"$out/yardd.log" 2>&1 &
+  YARD_BREW_PREFIX="$brew_dir" YARD_TAILNET="$brew_dir/tailnet/yard-tailnet" \
+    YARD_SECURITY="$brew_dir/security/security" "$yardd_bin" --root "$root" >>"$out/yardd.log" 2>&1 &
   yardd_pid=$!
   within 15 y status || die "the scratch yardd did not start (see $out/yardd.log)"
 }
@@ -208,6 +213,9 @@ start_yardd
 mkdir -p "$root/projects/chk-t"
 echo "<?php echo 'chk-t';" >"$root/projects/chk-t/index.php"
 (cd "$root/projects/chk-t" && y link chk-t >/dev/null)
+mkdir -p "$root/projects/chk-s"
+echo "<?php echo 'chk-s';" >"$root/projects/chk-s/index.php"
+(cd "$root/projects/chk-s" && y link chk-s >/dev/null)
 launch_app
 within 60 sh -c "osascript -l JavaScript '$ax_js' menu | jq -e 'any(.[]; .name == \"Sites\")'" ||
   die "the menu bar menu never listed the sites"
@@ -329,27 +337,64 @@ else
   fail "N2 node 22 was not installed" "$(alerts)"
 fi
 
-# --- T1, T2: a quick tunnel shows its URL, and Stop sharing ends it ---------------------------
+# --- T1, T2: a quick tunnel shows its URL, and Stop tunnel ends it ----------------------------
 
 tunnel_url() { y tunnels --json | jq -r '.[] | select(.site == "chk-t") | .url // empty'; }
-shared() { [[ -n "$(tunnel_url)" ]]; }
-unshared() { [[ -z "$(tunnel_url)" ]]; }
+tunnelled() { [[ -n "$(tunnel_url)" ]]; }
+untunnelled() { [[ -z "$(tunnel_url)" ]]; }
 ax tab Tunnels >/dev/null
-ax press "Share…" >/dev/null   # the share fields are in a sheet
-ax type "Site to share" chk-t >/dev/null
-ax press "Share (quick tunnel)" >/dev/null
-if within 30 shared; then
+ax press "Tunnel…" >/dev/null   # the tunnel fields are in a sheet
+ax type "Site to put on the internet" chk-t >/dev/null
+ax press "Start quick tunnel" >/dev/null
+if within 30 tunnelled; then
   url="$(tunnel_url)"
   if within 10 sh -c "osascript -l JavaScript '$ax_js' tree | jq -e --arg u '$url' 'any(.[]; (.value // .name // \"\") | contains(\$u))'"; then
     shot tunnels
-    pass "T1 Share (quick tunnel) shows its URL ($url), as yard tunnels does"
+    pass "T1 Start quick tunnel shows its URL ($url), as yard tunnels does"
   else
     fail "T1 the Tunnels screen does not show $url" "$(texts | tr '\n' '|')"
   fi
-  ax press "Stop sharing" chk-t >/dev/null
-  if within 20 unshared; then pass "T2 Stop sharing ends it"; else fail "T2 stop" "$(y tunnels --json)"; fi
+  ax press "Stop tunnel" chk-t >/dev/null
+  if within 20 untunnelled; then pass "T2 Stop tunnel ends it"; else fail "T2 stop" "$(y tunnels --json)"; fi
 else
   fail "T1 no tunnel" "$(y tunnels --json) $(alerts)"
+fi
+
+# --- SH1, SH2: Share… shows Sign in… then the URL; Unshare ends it ----------------------------
+
+share_state() { y shares --json | jq -r '.[] | select(.site == "chk-s") | .state'; }
+share_url() { y shares --json | jq -r '.[] | select(.site == "chk-s") | .url // empty'; }
+needs_login() { [[ "$(share_state)" == needs_login ]]; }
+share_running() { [[ -n "$(share_url)" ]]; }
+unshared() { [[ -z "$(share_state)" ]]; }
+echo "https://login.tailscale.com/a/checklist" >"$brew_dir/tailnet/login-needed"
+ax tab Shares >/dev/null
+ax press "Share…" >/dev/null   # the share fields are in a sheet
+ax type "Site to share on your tailnet" chk-s >/dev/null
+ax press "Share" >/dev/null
+if within 30 needs_login && within 10 sh -c "osascript -l JavaScript '$ax_js' tree | jq -e 'any(.[]; (.name // \"\") == \"Sign in…\")'"; then
+  shot shares-sign-in
+  rm -f "$brew_dir/tailnet/login-needed"
+  if within 30 share_running; then
+    url="$(share_url)"
+    if within 10 sh -c "osascript -l JavaScript '$ax_js' tree | jq -e --arg u '$url' 'any(.[]; (.value // .name // \"\") | contains(\$u))'"; then
+      shot shares
+      pass "SH1 Share… shows Sign in… while the device needs login, then its URL ($url)"
+    else
+      fail "SH1 the Shares screen does not show $url" "$(texts | tr '\n' '|')"
+    fi
+  else
+    fail "SH1 the share never ran" "$(y shares --json)"
+  fi
+  ax press "Unshare" chk-s >/dev/null
+  if within 5 sh -c "osascript -l JavaScript '$ax_js' dialog | jq -e '.buttons | index(\"Unshare\")'"; then ax answer Unshare >/dev/null; fi
+  if within 20 unshared && ! grep -q chk-s "$brew_dir/security/keychain.json" 2>/dev/null; then
+    pass "SH2 Unshare ends the share and forgets its key"
+  else
+    fail "SH2 unshare" "$(y shares --json) $(cat "$brew_dir/security/keychain.json" 2>/dev/null)"
+  fi
+else
+  fail "SH1 no Sign in… for a device that needs login" "$(y shares --json) $(alerts)"
 fi
 
 stop_app

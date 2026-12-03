@@ -31,6 +31,7 @@ fn sample(env: &AppEnv, cx: &mut TestAppContext) {
         }]))
         .ok();
         s.tunnel_domains.value = serde_json::from_value(json!([{"provider": "cloudflare", "domain": "example.com", "logged_in": true}])).ok();
+        s.shares.value = serde_json::from_value(json!([share_json("blog", "running"), share_json("shop", "needs_login")])).ok();
         s.ports.value = serde_json::from_value(json!([
             {"unit": "nginx-http", "port": 8080, "mode": "pinned", "preferred": null, "status": "yard", "holder": null},
             {"unit": "redis", "port": 6379, "mode": "pinned", "preferred": null, "status": "in_use",
@@ -54,6 +55,17 @@ fn sample(env: &AppEnv, cx: &mut TestAppContext) {
         }))
         .ok();
     });
+}
+
+fn share_json(site: &str, state: &str) -> serde_json::Value {
+    let running = state == "running";
+    json!({
+        "site": site, "device": format!("{site}-k7m2q9"),
+        "url": if running { json!(format!("https://{site}-k7m2q9.tailnet.example/")) } else { json!(null) },
+        "dns_name": null, "state": state,
+        "login_url": if state == "needs_login" { json!("https://login.tailscale.com/a/1f2e") } else { json!(null) },
+        "key_expiry": null, "unit": format!("share-{site}"), "port": 41000, "wg_port": 41001, "last_error": null
+    })
 }
 
 async fn draws(cx: &mut TestAppContext, screen: Screen) {
@@ -93,6 +105,81 @@ async fn node_renders(cx: &mut TestAppContext) {
 #[gpui::test]
 async fn tunnels_render(cx: &mut TestAppContext) {
     draws(cx, super::tunnels::tunnels).await;
+}
+
+#[gpui::test]
+async fn shares_tab_lists_each_share(cx: &mut TestAppContext) {
+    let (_fake, env) = env(cx);
+    sample(&env, cx);
+    let (_v, vcx) = cx.add_window_view(|_, _| Host(env, super::shares::shares));
+    vcx.run_until_parked();
+    for id in [
+        "share:blog:copy",
+        "share:blog:open",
+        "share:blog:unshare",
+        "share:shop:sign-in",
+        "share:shop:unshare",
+    ] {
+        assert!(vcx.debug_bounds(id).is_some(), "{id} is drawn");
+    }
+    for id in ["share:blog:sign-in", "share:shop:open", "share:shop:copy"] {
+        assert!(vcx.debug_bounds(id).is_none(), "{id} is not drawn");
+    }
+}
+
+#[test]
+fn sign_in_shows_only_for_needs_login() {
+    let info = |state: &str, link: serde_json::Value| -> yard_proto::ShareInfo {
+        let mut v = share_json("blog", state);
+        v["login_url"] = link;
+        serde_json::from_value(v).unwrap()
+    };
+    let link = "https://login.tailscale.com/a/1f2e";
+    assert_eq!(super::shares::sign_in_link(&info("needs_login", json!(link))).as_deref(), Some(link));
+    assert_eq!(super::shares::sign_in_link(&info("needs_login", json!("https://evil.example/a/1"))), None);
+    assert_eq!(super::shares::sign_in_link(&info("running", json!(link))), None);
+}
+
+#[gpui::test]
+async fn share_sheet_sends_site_and_name(cx: &mut TestAppContext) {
+    let (fake, env) = env(cx);
+    fake.answer("shares.add", share_json("blog", "starting"));
+    cx.update(|cx| super::shares::share(&env, "blog".into(), Some("blog".into()), cx));
+    cx.run_until_parked();
+    cx.update(|cx| super::shares::share(&env, "shop".into(), None, cx));
+    cx.run_until_parked();
+    let adds: Vec<serde_json::Value> =
+        fake.calls().into_iter().filter(|(m, _)| m == "shares.add").map(|(_, p)| p).collect();
+    assert_eq!(adds, [json!({"site": "blog", "name": "blog"}), json!({"site": "shop", "name": null})]);
+}
+
+#[gpui::test]
+async fn unshare_runs_the_job(cx: &mut TestAppContext) {
+    let (fake, env) = env(cx);
+    fake.answer("shares.remove", crate::testing::job("share-remove-1"));
+    cx.update(|cx| super::shares::unshare(&env, "blog".into(), true, cx));
+    cx.run_until_parked();
+    let remove = fake.calls().into_iter().find(|(m, _)| m == "shares.remove").unwrap().1;
+    assert_eq!(remove, json!({"site": "blog", "keep_device": true}));
+}
+
+/// A tunnel is public and a share is private: Tunnels never calls itself a share (sharing spec
+/// §5.1).
+#[test]
+fn tunnels_say_tunnel_not_share() {
+    let source = include_str!("tunnels.rs");
+    for (i, line) in source.to_lowercase().lines().enumerate() {
+        assert!(!line.contains("share"), "tunnels.rs:{}: {line}", i + 1);
+    }
+    for label in [
+        "\"Tunnel…\"",
+        "\"Start quick tunnel\"",
+        "\"Tunnel on my domain\"",
+        "\"Stop tunnel\"",
+        "\"Put a site on the internet\"",
+    ] {
+        assert!(source.contains(label), "Tunnels says {label}");
+    }
 }
 
 #[gpui::test]
@@ -235,10 +322,10 @@ async fn range_sets_the_auto_range(cx: &mut TestAppContext) {
 /// Stopping a named tunnel can leave its DNS record in Cloudflare: Tunnels says which to delete,
 /// as `yard untunnel` does (design §8.2; M6 final review: `dns_left` was never shown).
 #[gpui::test]
-async fn stop_sharing_says_which_dns_records_to_delete(cx: &mut TestAppContext) {
+async fn stopping_a_tunnel_says_which_dns_records_to_delete(cx: &mut TestAppContext) {
     let (fake, env) = env(cx);
     fake.answer("tunnels.remove", crate::testing::job("tunnel-remove-1"));
-    cx.update(|cx| super::tunnels::stop_sharing(&env, "blog".into(), false, cx));
+    cx.update(|cx| super::tunnels::stop(&env, "blog".into(), false, cx));
     cx.run_until_parked();
     let remove = fake.calls().into_iter().find(|(m, _)| m == "tunnels.remove").unwrap().1;
     assert_eq!(remove, json!({"site": "blog", "keep_tunnel": false}));
@@ -260,10 +347,10 @@ async fn stop_sharing_says_which_dns_records_to_delete(cx: &mut TestAppContext) 
     );
 }
 
-/// A named share whose host already has a DNS record asks whether to overwrite it, then shares
+/// A named tunnel whose host already has a DNS record asks whether to overwrite it, then tries
 /// again with `overwrite_dns` (design §8.2 Tunnels).
 #[gpui::test]
-async fn a_named_share_asks_to_overwrite_a_dns_record(cx: &mut TestAppContext) {
+async fn a_named_tunnel_asks_to_overwrite_a_dns_record(cx: &mut TestAppContext) {
     let (fake, env) = env(cx);
     fake.answers(
         "tunnels.add",
@@ -271,7 +358,7 @@ async fn a_named_share_asks_to_overwrite_a_dns_record(cx: &mut TestAppContext) {
     );
     let (_v, cx) = cx.add_window_view(|_, _| Blank);
     cx.update(|window, cx| {
-        super::tunnels::share(&env, "blog".into(), Some("blog.example.com".into()), false, window, cx)
+        super::tunnels::start(&env, "blog".into(), Some("blog.example.com".into()), false, window, cx)
     });
     cx.run_until_parked();
     let exists = yard_proto::YardError::new(
