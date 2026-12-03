@@ -84,6 +84,17 @@ pub fn exchange(paths: &Paths, store: &dyn NodeStore, site: &str, init: bool) ->
     Ok(Answer { status, inited: init })
 }
 
+/// How long a sign-out may take: the binding gives tsnet's logout 10 s.
+const LOGOUT_TIMEOUT: Duration = Duration::from_secs(15);
+
+/// Asks `site`'s `yard-tailnet` to sign its device out; it exits after answering. Blocks.
+pub fn logout(paths: &Paths, site: &str) -> Result<(), String> {
+    let stream = UnixStream::connect(paths.share_socket(site))
+        .map_err(|e| format!("yard-tailnet does not answer: {e}"))?;
+    stream.set_write_timeout(Some(ASK_TIMEOUT)).map_err(|e| e.to_string())?;
+    ok(ask(&mut BufReader::new(stream), &Request::Logout, LOGOUT_TIMEOUT)?)
+}
+
 /// Whether two infos differ in what `share_changed` reports.
 fn changed(old: Option<&ShareInfo>, new: &ShareInfo) -> bool {
     old.is_none_or(|o| {
@@ -124,6 +135,7 @@ pub fn spawn(ctx: Arc<Context>, every: Duration) -> JoinHandle<()> {
 /// Asks every running share once (sending `init` to a new process when `init`) and returns
 /// every settled share's info.
 pub async fn pass(ctx: &Arc<Context>, init: bool) -> Vec<ShareInfo> {
+    let _busy = ctx.shares.busy.lock().await;
     let Some(snapshot) = ctx.reconciler.snapshot().await else { return vec![] };
     let units = ctx.supervisor().list();
     let mut asks = vec![];

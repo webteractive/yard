@@ -323,3 +323,213 @@ async fn a_missing_yard_tailnet_is_a_warning_not_a_failed_reconcile() {
     assert!(d.fx.paths.nginx_site("blog").exists());
     d.shutdown().await.unwrap();
 }
+
+// ---- shares.add, shares.remove, unlink (Task 8) ----
+
+/// A started daemon with the fake `yard-tailnet` and `blog` linked, not shared.
+async fn unshared_daemon() -> (Daemon, PathBuf) {
+    let mut d = prepared("").await;
+    let bin = d.fx.add_tailnet();
+    d.opts.tailnet = Some(bin.clone());
+    let ports = std::fs::read_to_string(d.fx.paths.ports_toml()).unwrap();
+    std::fs::write(d.fx.paths.ports_toml(), format!("{}{ports}", auto_range())).unwrap();
+    d.project("blog");
+    (d.start().await, bin.parent().unwrap().to_path_buf())
+}
+
+fn sites_toml(d: &Daemon) -> String {
+    std::fs::read_to_string(d.fx.paths.sites_toml()).unwrap()
+}
+
+fn device_in_file(d: &Daemon) -> Option<String> {
+    let cfg = yard_core::config::load_sites(&d.fx.paths).unwrap();
+    cfg.sites.get("blog")?.share.as_ref().map(|s| s.device().to_string())
+}
+
+async fn add(d: &Daemon, params: Value) -> Result<Value, yard_proto::YardError> {
+    d.client().await.call("shares.add", params).await
+}
+
+async fn remove(d: &Daemon, params: Value) -> (Vec<String>, Option<yard_proto::YardError>, Value) {
+    let mut c = d.client().await;
+    run_job_result(&mut c, "shares.remove", params).await
+}
+
+#[tokio::test]
+async fn add_writes_a_generated_device_and_returns_info() {
+    let (d, _) = unshared_daemon().await;
+    let info = add(&d, json!({"site": "blog"})).await.unwrap();
+    let device = info["device"].as_str().unwrap().to_string();
+    let parts: Vec<&str> = device.split('-').collect();
+    assert_eq!(parts.len(), 3, "{device}");
+    assert_eq!(parts[2].len(), 6, "{device}");
+    assert_eq!(device_in_file(&d).as_deref(), Some(device.as_str()));
+    assert!(["starting", "needs_login", "running"].contains(&info["state"].as_str().unwrap()), "{info}");
+    assert_eq!(info["unit"], "share-blog");
+    share_where(&d, |s| s["state"] == "running").await;
+    d.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn add_with_name_uses_the_prefix() {
+    let (d, _) = unshared_daemon().await;
+    let info = add(&d, json!({"site": "blog", "name": "blog"})).await.unwrap();
+    let device = info["device"].as_str().unwrap();
+    assert!(device.starts_with("blog-") && device.len() == "blog-".len() + 6, "{device}");
+    d.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn add_again_returns_the_same_share() {
+    let (d, _) = unshared_daemon().await;
+    let first = add(&d, json!({"site": "blog", "name": "blog"})).await.unwrap();
+    let before = std::fs::metadata(d.fx.paths.sites_toml()).unwrap().modified().unwrap();
+    let again = add(&d, json!({"site": "blog"})).await.unwrap();
+    let same_name = add(&d, json!({"site": "blog", "name": "blog"})).await.unwrap();
+    assert_eq!(first["device"], again["device"]);
+    assert_eq!(first["device"], same_name["device"]);
+    assert_eq!(std::fs::metadata(d.fx.paths.sites_toml()).unwrap().modified().unwrap(), before, "no rewrite");
+    d.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn add_with_another_name_is_refused() {
+    let (d, _) = unshared_daemon().await;
+    add(&d, json!({"site": "blog", "name": "blog"})).await.unwrap();
+    let e = add(&d, json!({"site": "blog", "name": "shop"})).await.unwrap_err();
+    assert_eq!(e.code, yard_proto::ErrorCode::InvalidArgument);
+    assert_eq!(e.hint.as_deref(), Some("yard unshare blog"));
+    assert!(device_in_file(&d).unwrap().starts_with("blog-"));
+    d.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn add_a_bad_name_is_refused() {
+    let (d, _) = unshared_daemon().await;
+    for name in ["Bad_Name", "-x", &"a".repeat(57)] {
+        let e = add(&d, json!({"site": "blog", "name": name})).await.unwrap_err();
+        assert_eq!(e.code, yard_proto::ErrorCode::InvalidArgument, "{name}");
+        assert!(e.message.contains("lowercase letters, digits and -"), "{}", e.message);
+    }
+    assert_eq!(device_in_file(&d), None);
+    d.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn add_an_unknown_site_is_not_found() {
+    let (d, _) = unshared_daemon().await;
+    let e = add(&d, json!({"site": "nope"})).await.unwrap_err();
+    assert_eq!(e.code, yard_proto::ErrorCode::SiteNotFound);
+    d.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn add_without_yard_tailnet_is_tailnet_missing() {
+    let mut d = prepared("").await;
+    d.opts.tailnet = Some(d.fx.root.path().join("nowhere/yard-tailnet"));
+    d.project("blog");
+    let d = d.start().await;
+    let e = add(&d, json!({"site": "blog"})).await.unwrap_err();
+    assert_eq!(e.code, yard_proto::ErrorCode::TailnetMissing);
+    assert_eq!(device_in_file(&d), None);
+    d.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn add_restarts_a_kept_device() {
+    let (d, _) = share_daemon("stopped = true\n").await;
+    let d = d.start().await;
+    share_where(&d, |s| s["state"] == "stopped").await;
+    let info = add(&d, json!({"site": "blog"})).await.unwrap();
+    assert_eq!(info["device"], DEVICE);
+    assert!(!sites_toml(&d).contains("stopped"), "{}", sites_toml(&d));
+    share_where(&d, |s| s["state"] == "running").await;
+    d.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn remove_logs_out_and_forgets() {
+    let (d, fake) = share_daemon("").await;
+    let d = d.start().await;
+    share_where(&d, |s| s["state"] == "running").await;
+    assert!(support::wait_until(|| item(&d).is_some(), Duration::from_secs(5)).await);
+    let (lines, error, result) = remove(&d, json!({"site": "blog"})).await;
+    assert_eq!(error, None, "{lines:?}");
+    assert_eq!(result, json!({"site": "blog", "logged_out": true, "left_in_console": false}));
+    assert!(log(&fake).contains("logout "), "{}", log(&fake));
+    assert_eq!(device_in_file(&d), None);
+    assert!(!sites_toml(&d).contains("share"), "{}", sites_toml(&d));
+    assert_eq!(item(&d), None, "the Keychain item is gone");
+    assert!(!d.fx.paths.tailnet_dir("blog").exists());
+    assert!(lines.iter().any(|l| l.contains(DEVICE)), "{lines:?}");
+    assert!(lines.iter().all(|l| !l.contains("://")), "no link in a job line: {lines:?}");
+    assert!(entries(&d).is_empty());
+    let mut c = d.client().await;
+    assert_eq!(c.call("shares.list", Value::Null).await.unwrap(), json!([]));
+    d.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn remove_keep_device_keeps_name_and_key() {
+    let (d, fake) = share_daemon("").await;
+    let d = d.start().await;
+    share_where(&d, |s| s["state"] == "running").await;
+    assert!(support::wait_until(|| item(&d).is_some(), Duration::from_secs(5)).await);
+    let (lines, error, result) = remove(&d, json!({"site": "blog", "keep_device": true})).await;
+    assert_eq!(error, None, "{lines:?}");
+    assert_eq!(result["logged_out"], false);
+    assert!(!log(&fake).contains("logout "));
+    assert_eq!(device_in_file(&d).as_deref(), Some(DEVICE));
+    assert!(sites_toml(&d).contains("stopped = true"), "{}", sites_toml(&d));
+    assert!(item(&d).is_some());
+    assert!(d.fx.paths.tailnet_dir("blog").exists());
+    share_where(&d, |s| s["state"] == "stopped").await;
+    d.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn remove_while_the_unit_is_down_still_cleans_up() {
+    let (d, fake) = share_daemon("").await;
+    std::fs::write(fake.join("start-fails"), "").unwrap();
+    let d = d.start().await;
+    let (lines, error, result) = remove(&d, json!({"site": "blog"})).await;
+    assert_eq!(error, None, "{lines:?}");
+    assert_eq!(result["logged_out"], false);
+    assert_eq!(result["left_in_console"], true);
+    assert!(lines.iter().any(|l| l.contains("admin console")), "{lines:?}");
+    assert_eq!(device_in_file(&d), None);
+    assert!(!d.fx.paths.tailnet_dir("blog").exists());
+    d.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn remove_without_a_share_is_share_not_found() {
+    let (d, _) = unshared_daemon().await;
+    let e = d.client().await.call("shares.remove", json!({"site": "blog"})).await.unwrap_err();
+    assert_eq!(e.code, yard_proto::ErrorCode::ShareNotFound);
+    assert_eq!(e.hint.as_deref(), Some("yard share blog"));
+    d.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn unlink_refuses_a_shared_site() {
+    let (d, _) = share_daemon("").await;
+    let d = d.start().await;
+    let e = d.client().await.call("sites.unlink", json!({"name": "blog"})).await.unwrap_err();
+    assert_eq!(e.code, yard_proto::ErrorCode::SiteShared);
+    assert_eq!(e.hint.as_deref(), Some("yard unshare blog"));
+    assert!(sites_toml(&d).contains("[sites.blog]"));
+    d.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn site_detail_shows_the_share() {
+    let (d, _) = share_daemon("").await;
+    let d = d.start().await;
+    share_where(&d, |s| s["state"] == "running").await;
+    let detail = d.client().await.call("sites.info", json!({"site": "blog"})).await.unwrap();
+    assert_eq!(detail["share"]["url"], format!("https://{DEVICE}.tailnet.example/"));
+    assert_eq!(detail["share"]["state"], "running");
+    assert_eq!(detail["tunnel"], Value::Null);
+    d.shutdown().await.unwrap();
+}

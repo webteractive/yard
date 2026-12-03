@@ -298,7 +298,17 @@ pub(super) async fn site_detail(ctx: &Context, p: SiteDetailParams) -> Result<Si
     let mut site = [site.clone()];
     crate::runtimes::fill_sites(&mut site, &ctx.paths, &*super::runtimes::registry(ctx).await, &ctx.brew);
     let [site] = site;
-    Ok(SiteDetail { php_full: php_full(ctx, &site), sources: sources(&snap, &site), services, site })
+    let tunnel =
+        super::tunnels::infos(&ctx.reconciler, &ctx.tunnels).await.into_iter().find(|t| t.site == site.name);
+    let share = super::shares::info_for(ctx, &site.name).await;
+    Ok(SiteDetail {
+        php_full: php_full(ctx, &site),
+        sources: sources(&snap, &site),
+        services,
+        tunnel,
+        share,
+        site,
+    })
 }
 
 /// The full version of the PHP keg the site runs: the Cellar directory `opt/php@<v>` links

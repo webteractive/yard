@@ -52,11 +52,20 @@ pub struct Runtime {
     pub live: Mutex<BTreeMap<String, Live>>,
     /// The unit pid each share's node was started in with `init`, so a process gets it once.
     pub inited: Mutex<BTreeMap<String, u32>>,
+    /// Held by each monitor pass and by `shares.remove`, so a pass that began before a share
+    /// was removed cannot save its node state after the Keychain item is deleted.
+    pub busy: tokio::sync::Mutex<()>,
 }
 
 impl Runtime {
     pub fn live(&self, site: &str) -> Option<Live> {
         self.live.lock().unwrap_or_else(PoisonError::into_inner).get(site).cloned()
+    }
+
+    /// Forgets what `site`'s share said, once it is gone.
+    pub fn forget(&self, site: &str) {
+        self.live.lock().unwrap_or_else(PoisonError::into_inner).remove(site);
+        self.inited.lock().unwrap_or_else(PoisonError::into_inner).remove(site);
     }
 }
 
@@ -157,8 +166,9 @@ pub fn units(paths: &Paths, tailnet: &Path, shares: &BTreeMap<String, Planned>) 
         .collect()
 }
 
-/// How a share looks from outside. A stopped share is `stopped`; a running unit is what its
-/// node last said (`starting` until it says); a unit that failed or backs off is `failed`. The
+/// How a share looks from outside. A share marked stopped is `stopped`; a running unit is what
+/// its node last said (`starting` until it says, and before its unit exists); a unit that
+/// failed or backs off is `failed`. The
 /// URL is the device's real DNS name once it runs, and a sign-in link shows only while it
 /// needs login and only when it is Tailscale's.
 pub fn info(site: &str, planned: &Planned, unit_info: Option<&UnitInfo>, live: Option<&Live>) -> ShareInfo {
@@ -175,7 +185,9 @@ pub fn info(site: &str, planned: &Planned, unit_info: Option<&UnitInfo>, live: O
                 Some(NodeState::Starting) | None => (ShareState::Starting, None),
             },
             Some(UnitState::Backoff { .. } | UnitState::Failed { .. }) => (ShareState::Failed, None),
-            Some(UnitState::Stopped | UnitState::Other) | None => (ShareState::Stopped, None),
+            // A share not marked stopped has a unit on its way: the supervisor has not
+            // registered it yet, right after the reconcile that planned it.
+            Some(UnitState::Stopped | UnitState::Other) | None => (ShareState::Starting, None),
         }
     };
     let dns_name = status.and_then(|s| s.dns_name.clone());

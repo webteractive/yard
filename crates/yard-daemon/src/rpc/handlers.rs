@@ -120,6 +120,8 @@ pub async fn handle(ctx: &Context, method: &str, params: Value) -> Result<Value,
         methods::SERVICES_LIST => json(services::list(ctx).await),
         methods::TUNNELS_LIST => json(tunnels::list(ctx).await),
         methods::SHARES_LIST => json(super::shares::list(ctx).await),
+        methods::SHARES_ADD => json(super::shares::add(ctx, parse(params)?).await),
+        methods::SHARES_REMOVE => json(super::shares::remove(ctx, parse(params)?).await),
         methods::TUNNELS_ADD => json(tunnels::add(ctx, parse(params)?).await),
         methods::TUNNELS_REMOVE => json(tunnels::remove(ctx, parse(params)?).await),
         methods::TUNNELS_DOMAINS => json(tunnels::domains(ctx).await),
@@ -334,8 +336,17 @@ async fn unlink(ctx: &Context, p: NameParams, key: &str) -> Result<(), YardError
             )
             .with_hint("yard sites lists them"));
         }
-        let tunnelled =
-            file.doc().get("sites").and_then(|s| s.get(&p.name)).and_then(|s| s.get("tunnel")).is_some();
+        let table = |key: &str| {
+            file.doc().get("sites").and_then(|s| s.get(&p.name)).and_then(|s| s.get(key)).is_some()
+        };
+        if table("share") {
+            return Err(YardError::new(
+                ErrorCode::SiteShared,
+                format!("{} is shared on your tailnet", p.name),
+            )
+            .with_hint(format!("yard unshare {}", p.name)));
+        }
+        let tunnelled = table("tunnel");
         if tunnelled {
             return Err(YardError::new(
                 ErrorCode::SiteTunnelled,

@@ -850,6 +850,12 @@ pub struct SiteDetail {
     /// `php`, `docroot` and `secure`.
     pub sources: BTreeMap<String, SettingSource>,
     pub services: Vec<SiteService>,
+    /// The site's tunnel, which is public (protocol 2.18; absent from an older yardd).
+    #[serde(default)]
+    pub tunnel: Option<TunnelInfo>,
+    /// The site's share, on the tailnet only (protocol 2.18).
+    #[serde(default)]
+    pub share: Option<ShareInfo>,
 }
 
 /// The answer to a method that runs as a job: its progress and result arrive as
@@ -1596,6 +1602,8 @@ pub(crate) mod tests {
             php_full: Some("8.4.3".into()),
             sources: BTreeMap::from([("php".to_string(), SettingSource::ProjectFile)]),
             services: vec![SiteService { engine: "redis".into(), want: None, service: None }],
+            tunnel: None,
+            share: Some(sample_share()),
         };
         let v = serde_json::to_value(&detail).unwrap();
         assert_eq!(v["sources"], json!({"php":"project_file"}));
