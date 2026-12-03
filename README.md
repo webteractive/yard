@@ -46,7 +46,10 @@ To build Yard yourself or work on it, see [DEVELOPMENT.md](DEVELOPMENT.md).
 - **Node** per project (`.yard`, `.nvmrc`, `.node-version`), installed with brew's fnm into
   Yard's own directory.
 - **Mail** through [emailulator](https://github.com/webteractive/emailulator) at `mail.yard`.
-- **Tunnels**: `yard tunnel` shares a site at a public HTTPS URL through cloudflared.
+- **Tunnels**: `yard tunnel` puts a site on the internet at a public HTTPS URL through
+  cloudflared.
+- **Sharing on your tailnet**: `yard share` opens a site from your other devices over Tailscale,
+  private, at its own `https://….ts.net` name with a real certificate.
 - **Yard.app**, a menu bar app and window over the same daemon; everything it
   does, the CLI does too.
 
@@ -58,8 +61,8 @@ holds them.
 ## Install
 
 One release, two ways to get it; both install Yard.app (which carries the `yard` CLI, yardd,
-the root helper and the shims) and put `yard` on your PATH. Yard needs an Apple Silicon Mac on
-macOS 14 or later, and Homebrew.
+the root helper, the shims and `yard-tailnet`) and put `yard` on your PATH. Yard needs an Apple
+Silicon Mac on macOS 14 or later, and Homebrew.
 
 ```sh
 brew install --cask webteractive/tap/yard
@@ -254,6 +257,47 @@ client's open connection then keeps it awake.
 `yard db <verb>`, which these replaced, was removed in 0.1.11; typing it names the engine
 commands.
 
+## Sharing on your tailnet
+
+`yard share` opens a site from your phone or another computer over
+[Tailscale](https://tailscale.com), privately: only devices on your tailnet reach it, never the
+internet or your local network. Each shared site joins your tailnet as a device of its own, with a
+real certificate, so passkeys, Secure cookies and other secure-context APIs work on the device you
+visit from. The site keeps answering at `<site>.yard` on this Mac. It is a different thing from
+`yard tunnel`, which is public.
+
+```
+yard share blog                   # shares blog as awesome-squid-k7m2q9
+yard share blog --name blog       # shares it as blog-k7m2q9
+yard share                        # in a linked project: shares that site
+yard shares                       # every share: site, URL, state, device, key expiry
+yard unshare blog                 # signs the device out and forgets its name and key
+yard unshare blog --keep-device   # stops it, keeping the device signed in for next time
+```
+
+- **Signing in.** The first share of a site prints a sign-in link and opens it in your browser;
+  sign the device in to your tailnet there, and `yard share` prints the URL once it runs (it waits
+  up to 10 minutes; `yard shares` shows the link again). A tailnet that approves devices shows it
+  waiting for approval in the admin console.
+- **Who can reach it.** Anyone your tailnet's access rules allow: you on your other devices, other
+  users on the tailnet, devices shared into it, and anything else of yours on it (another macOS
+  account, a VM). Yard does not check who a visitor is.
+- **The name is public; the site is not.** Every ts.net certificate is published in the
+  Certificate Transparency logs (crt.sh), so the device name is public forever. That is why it is
+  two random words and six characters by default; `--name` puts your own first part in it instead.
+  Public DNS does not resolve the name, and the address behind it is a tailnet one.
+- **The tailnet needs MagicDNS and HTTPS certificates on** (DNS page of the admin console). Without
+  them the share fails, and `yard doctor` says why.
+- **Nothing is installed on this Mac's network.** The device's WireGuard socket (a fixed UDP port
+  from `yard ports`) is the only thing outside loopback; you do not need the Tailscale app, and
+  Yard never touches its settings. The device's key lives in your login keychain
+  (`dev.more.yard.tailnet`), its certificate in `~/.yard/tailnet/<site>`.
+- **Dev servers that check the host.** A proxied dev server sees the device's `.ts.net` host, so
+  one that refuses unknown hosts needs it allowed, as it already needs `.yard` (Vite:
+  `server.allowedHosts: ['.yard', '.ts.net']`).
+- A site can be shared and tunnelled at once; the two never touch each other. `yard unlink` refuses
+  a shared site until `yard unshare`.
+
 ## Service recipes
 
 An engine other than MySQL, PostgreSQL and MinIO is a recipe: a TOML file that says where its
@@ -295,7 +339,7 @@ error, 3 `yardd` is not running.
 | `yard version`, `--version`, `-V` | optional | CLI, daemon, helper and protocol versions; `--json` also gives the helper revision this `yard` needs. |
 | `yard uninstall [--keep-data] [--yes]` | no | Takes Yard off the Mac: lists what it will remove (the data directories with their sizes) and asks for `uninstall` typed back, then stops yardd and removes its LaunchAgent, removes the CA from the login keychain, runs `sudo yard helper uninstall`, deletes `~/.yard` (unless `--keep-data`), the app's settings and Yard.app (`brew uninstall --cask yard` for a Homebrew install). A failed step does not stop the rest; it ends naming what is left. Homebrew and what it installed, your projects, DBngin, Postgres.app and emailulator are left alone; named tunnels' hostnames are printed so their DNS records can be deleted at Cloudflare. With `--root` it removes only that root's agent, CA trust and data. |
 | `yard self-update [--check] [--yes]` | no | Replaces Yard.app, and so the CLI, yardd and the shim, with the latest release, after checking its checksum, that `codesign` finds it meets the installed app's own signing requirement (same bundle id, Developer ID, same team), that Gatekeeper accepts it, and that it is the newer release the feed names; restarts yardd when the LaunchAgent runs the updated one, reopens Yard.app when it was open, and says when the new helper needs `sudo yard helper install`. `--check` only says whether a newer release exists. Refused for a Homebrew install (`brew upgrade --cask yard`) and a development build. |
-| `yard doctor` | optional | Checks the installation and prints the fix for each problem. It tells yardd which `XDG_CONFIG_HOME` and `HOMEBREW_FORBIDDEN_*` your shell sets (and nothing else), so it can warn when brew would see something else under launchd. With a tunnel configured or running it also checks cloudflared, each domain's sign-in, each tunnel's state and credentials, a Vite `public/hot` file in a shared site, and every DNS record Yard left for you to delete, until it no longer resolves. |
+| `yard doctor` | optional | Checks the installation and prints the fix for each problem. It tells yardd which `XDG_CONFIG_HOME` and `HOMEBREW_FORBIDDEN_*` your shell sets (and nothing else), so it can warn when brew would see something else under launchd. With a share configured it checks `yard-tailnet` and says what each share waits for (a sign-in, an approval, a key about to expire). With a tunnel configured or running it also checks cloudflared, each domain's sign-in, each tunnel's state and credentials, a Vite `public/hot` file in a tunnelled site, and every DNS record Yard left for you to delete, until it no longer resolves. |
 | `yard sites` | yes | The sites Yard serves, with the directory each one serves and whether it is `serving` or `needs setup`. |
 | `yard link [name] [--yes]` / `unlink [name]` | yes | Serves the current directory as `<name>.yard`. When its `.yard` needs a PHP, extension or service that is not installed, it asks before installing (`--yes` does not ask). A Node the project pins that is not installed is offered too, and installed last, then the Composer a project with a `composer.json` runs; neither ever stops the site serving, so without a terminal it only prints the `yard node install` or `yard runtime install composer` hint, and an install of either that fails is a warning, not an error. Without a committed `.yard` it uses the managed one written for this directory (`Using <file>`). `unlink` never deletes a managed file. |
 | `yard init [name] [--local] [--force] [--replace] [--yes]` | yes | Writes a `.yard` for the current project from its settings: the managed one in Yard's data root (`sites/<name>/.yard`, nothing added to the repo), or with `--local` `<project>/.yard`, moving a managed one there. A committed `.yard` always wins and is applied. It links the project, moves its `php`, `node`, `secure` and `docroot` out of `sites.toml`, and installs what the file needs (PHP, then extensions, then services, then Node) after asking. An existing `.yard` is kept; `--force` rewrites the keys Yard detects and keeps the rest. When the name already serves another directory, it moves that site here, keeping how it serves; it asks first (or takes `--replace`) only when this directory has its own `.yard`, the name's managed `.yard` was written for another directory (kept as `.yard-backup`), or the name is a proxy. |
@@ -331,7 +375,7 @@ error, 3 `yardd` is not running.
 | `yard service logs <instance> [-f] [-n <lines>]` | yes | The last 100 lines (at most 10000) of the instance's log; `-f` keeps following until Ctrl-C. |
 | `yard service port <instance> <port>` | yes | Moves an instance to another port; a running one restarts on it. |
 | `yard service sleep-after <instance> <duration\|off\|default>` | yes | Sets how long the instance may go unused before it sleeps (`sleep_after` in `services.toml`; at least `60s`), `off` to keep it awake, or `default` to follow `service_sleep_after` in `yard.toml`. With neither set, an instance sleeps after 15 minutes unused (since 2026-11-03); a GUI client such as TablePlus cannot wake it, so `yard mysql open`, `yard service start <instance>` first, or `off` for an instance you use that way. |
-| `yard env [--site <name>] [--service <instance>]` | yes | Prints `KEY=value` lines under a `# <instance>` comment per service, for you to paste into `.env`; it never writes a file. In a linked project (or with `--site`) it prints the services its `.yard` lists; outside one, every instance. emailulator's block is the seven `MAIL_*` lines, with a `warning:` on stderr while its agent does not answer. While the site is shared through a tunnel, a `# tunnel` block prints its public `APP_URL`. Yard names no database or bucket, so there is no `DB_DATABASE` or `AWS_BUCKET`: `yard mysql create <name>` makes a database. |
+| `yard env [--site <name>] [--service <instance>]` | yes | Prints `KEY=value` lines under a `# <instance>` comment per service, for you to paste into `.env`; it never writes a file. In a linked project (or with `--site`) it prints the services its `.yard` lists; outside one, every instance. emailulator's block is the seven `MAIL_*` lines, with a `warning:` on stderr while its agent does not answer. While the site is tunnelled to a public URL, a `# tunnel` block prints its public `APP_URL`. Yard names no database or bucket, so there is no `DB_DATABASE` or `AWS_BUCKET`: `yard mysql create <name>` makes a database. |
 | `yard <engine> list [--service <i>]` | yes | Each instance's databases with their size and number of tables; wakes a sleeping instance, and says so first when no `--service` narrows it. |
 | `yard <engine> create <name>` | yes | Creates a database (`utf8mb4_unicode_ci` on MySQL, UTF8 on PostgreSQL); one that exists is left as it is. Names are letters, digits, `_` and `-`, not starting with `-`, at most 63 characters. |
 | `yard <engine> connect [instance]` | yes | What a GUI client needs: host, port, user, password, socket and URL, and which clients take the URL. Wakes nothing; outside a project, every MySQL, PostgreSQL and Redis instance. |
@@ -344,11 +388,14 @@ error, 3 `yardd` is not running.
 | `yard sources` | yes | The brew taps Yard installs from (`shivammathur/php`, `shivammathur/extensions`, `minio/stable`): tapped, trusted, and the formulae trusted or installed. |
 | `yard source trust\|untrust <formula> [--tap]` | yes | Runs `brew trust` / `brew untrust` for one formula, or with `--tap` a whole tap. Needs no terminal. Untrusting something installed does not stop it serving, but brew will no longer load it. |
 | `yard install-shims` | no | Prints the PATH line that puts Yard's `php`, `composer`, `pecl`, `phpize`, `php-config`, `node`, `npm` and `npx` first. The PHP ones follow the nearest `.yard`, then the site's managed `.yard`, then the site's isolated version, then `.yard-php`, then the default, and `composer` runs, under that PHP, the Composer Yard installed that the project pins (`[runtimes] composer`), else `yard.toml`'s default, refusing one the project's PHP cannot run; the Node ones the nearest pin, where in one directory a `.yard`'s `node` beats the site's pin, which beats `.nvmrc`, then `.node-version`; with none, the default. Warns when another `php` or `node` would still win, naming nvm's, mise's, fnm's or brew's. |
-| `yard tunnel [site] [--quick \| --host <hostname>] [--tunnel <name\|uuid>] [--overwrite-dns]` | yes | Shares a site at a public URL through cloudflared (`brew install cloudflared`). `--quick` gives a random `trycloudflare.com` URL until yardd stops; `--host` a name on a domain set up with `yard tunnels domain add`, kept in `sites.toml` until `yard untunnel`. With neither, it asks when a domain is set up (and without a terminal fails with `TUNNEL_KIND_REQUIRED`, exit 2), and makes a quick tunnel when none is. Prints the URL and the `APP_URL` to use. |
-| `yard untunnel [site] [--keep-tunnel]` | yes | Stops sharing a site. For a named tunnel it deletes the Cloudflare tunnel Yard made (unless `--keep-tunnel`, and never one adopted with `--tunnel`) and names the DNS record left for you to delete in Cloudflare's dashboard. |
+| `yard tunnel [site] [--quick \| --host <hostname>] [--tunnel <name\|uuid>] [--overwrite-dns]` | yes | Puts a site on the internet at a public URL through cloudflared (`brew install cloudflared`). `--quick` gives a random `trycloudflare.com` URL until yardd stops; `--host` a name on a domain set up with `yard tunnels domain add`, kept in `sites.toml` until `yard untunnel`. With neither, it asks when a domain is set up (and without a terminal fails with `TUNNEL_KIND_REQUIRED`, exit 2), and makes a quick tunnel when none is. Prints the URL and the `APP_URL` to use. |
+| `yard untunnel [site] [--keep-tunnel]` | yes | Takes a site off the internet. For a named tunnel it deletes the Cloudflare tunnel Yard made (unless `--keep-tunnel`, and never one adopted with `--tunnel`) and names the DNS record left for you to delete in Cloudflare's dashboard. |
 | `yard tunnels` | yes | One row per tunnel: `SITE URL KIND STATE TUNNEL`. |
 | `yard tunnels domain add <domain>` / `remove <domain>`, `yard tunnels domains` | yes | Signs cloudflared in to Cloudflare for a domain in your browser (in a terminal only) and records it in `yard.toml`; `remove` forgets it and keeps the sign-in; `domains` lists them with `SIGNED IN`. |
-| `yard restart <unit>` | yes | Restarts nginx (after checking its config), dnsmasq, `php-fpm-<version>` or `tunnel-<site>`. |
+| `yard share [site] [--name <prefix>]` | yes | Shares a site on your tailnet only, as a device of its own (see Sharing on your tailnet): prints the sign-in link and opens it the first time, then the `https://<device>.<tailnet>.ts.net/` URL. `--name` replaces the device name's two random words (lowercase letters, digits and `-`, up to 56 characters) and goes into the public certificate logs. A site already shared prints its URL and changes nothing; a different `--name` for it is refused. `--json` prints the share without waiting. |
+| `yard unshare [site] [--keep-device]` | yes | Stops sharing a site: signs its device out of your tailnet and forgets its name and key, or with `--keep-device` keeps it signed in for the next `yard share`. Says when a device could not be signed out and is left in the admin console. |
+| `yard shares` | yes | One row per share: `SITE URL STATE DEVICE KEY EXPIRES`, and the sign-in link of any that waits for one. |
+| `yard restart <unit>` | yes | Restarts nginx (after checking its config), dnsmasq, `php-fpm-<version>`, `tunnel-<site>` or `share-<site>`. |
 | `sudo yard helper install` / `uninstall` | no | Installs or removes the root helper. |
 
 ## Contributing

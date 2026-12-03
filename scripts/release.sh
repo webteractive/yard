@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Builds a Yard release (M7 spec §8.1): one Yard.app carrying yard, yardd, yard-helper and
-# yard-shim, Developer ID signed inside out with the hardened runtime, notarized and stapled,
+# Builds a Yard release (M7 spec §8.1): one Yard.app carrying yard, yardd, yard-helper, yard-shim
+# and yard-tailnet, Developer ID signed inside out with the hardened runtime, notarized and stapled,
 # then a DMG around it (signed, notarized, stapled), a zip of the stapled app for installs and
 # updates, SHA256SUMS and latest.json, in dist/<version>/.
 #
@@ -144,10 +144,10 @@ fi
 
 # --- build ----------------------------------------------------------------------------------
 
-cargo build --release --locked -p yard-cli -p yard-daemon -p yard-helper -p yard-shim
+cargo build --release --locked -p yard-cli -p yard-daemon -p yard-helper -p yard-shim -p yard-tailnet
 app/scripts/bundle.sh --release "$repo/target/release" >/dev/null
 head_short="$(git rev-parse --short HEAD)"
-for bin in yard yardd yard-helper; do
+for bin in yard yardd yard-helper yard-tailnet; do
   got="$("app/target/Yard.app/Contents/Helpers/$bin" --version 2>/dev/null | head -1 || true)"
   [[ "$got" == *"$version"* ]] || die "Helpers/$bin reports '$got', not $version"
   [[ "$bin" == yard-helper || "$got" == *"$head_short"* ]] || die "Helpers/$bin reports '$got', not commit $head_short"

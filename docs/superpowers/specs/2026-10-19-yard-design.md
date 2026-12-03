@@ -161,7 +161,7 @@ local users and the old location inherited `~/Library`'s `0700`.
 
 ```
 yard.toml                     # global: default php, default_node, tld override, secure_by_default, [php."<ver>".extensions], [tunnels.cloudflared] domains (M5), [runtimes.<key>] default (runtimes)
-sites.toml                    # links, per-site php and node, secure flag, docroot overrides, proxies, [sites.<site>.tunnel] (M5), [sites.<site>.runtimes] (runtimes)
+sites.toml                    # links, per-site php and node, secure flag, docroot overrides, proxies, [sites.<site>.tunnel] (M5), [sites.<site>.share] (sharing), [sites.<site>.runtimes] (runtimes)
 ports.toml                    # port registry and active profile (§7)
 services.toml                 # the service instances (§8.2), one [services."<instance>"] table each, and [emailulator] path (M4d)
 state/hashes.json             # hash of every generated file as Yard last wrote it
@@ -169,6 +169,8 @@ state/php-modules.json        # each PHP keg's compiled-in modules (`php -n -m`)
 state/php-builds.json         # each path PHP build's check: prefix, bin/php mtime, php-config's version and ini dir, or its error (runtimes spec §10.3)
 state/shims.json              # the bin/ links reconcile made for recipe runtimes' shims (runtimes spec §5.3)
 state/tunnels.json            # M5, 0600: each named tunnel's Cloudflare id, name, credentials path and routed hosts, and the DNS records left (dns_left)
+state/shares.json             # sharing, 0600: each share's device, DNS name, key expiry and state as yardd last heard it (never the sign-in link)
+tailnet/<site>/               # sharing, 0700: tsnet's directory for a shared site's device (its certificate; the node key is in the login keychain)
 dnsmasq/dnsmasq.conf          # generated
 php/<ver>/php.ini             # generated
 php/<ver>/fpm.conf            # generated
@@ -176,7 +178,7 @@ php/<ver>/conf.d/             # generated: brew's conf.d mirrored (10-brew-<file
 php/<ver>/conf.d/99-overrides.ini   # USER-OWNED, never written by Yard except via `php config set`
 php/<ver>/pecl.conf           # generated before each pecl run: a PEAR user config (§4.3)
 nginx/nginx.conf              # generated
-nginx/sites/<site>.conf       # generated; a tunnelled site's also has its tunnel listener on 127.0.0.1 (M5)
+nginx/sites/<site>.conf       # generated; a tunnelled site's also has its tunnel listener on 127.0.0.1 (M5), a shared site's its proxy_protocol share listener
 nginx/overrides/<site>.conf   # USER-OWNED, included inside the site's server block
 nginx/tunnel-overrides/<site>.conf  # USER-OWNED, included only in the site's tunnel listener (M5)
 tunnels/<site>.yml            # generated: the tunnel's cloudflared config (a managed directory, M5)
@@ -585,7 +587,7 @@ profile; Yard does not edit dotfiles.
 
 ### 5.6 Tunnels (M5)
 
-A site Yard serves can be shared at a public HTTPS URL through cloudflared, designed in
+A site Yard serves can be put on the internet at a public HTTPS URL through cloudflared, designed in
 `docs/superpowers/specs/2026-10-21-yard-tunnels-design.md`. `yard tunnel` makes a quick
 tunnel (a random `trycloudflare.com` URL, held only in yardd's memory) or, with `--host`, a
 named one on a domain set up with `yard tunnels domain add` (kept in `sites.toml`, with its
@@ -594,6 +596,16 @@ cloudflared with a generated `tunnels/<site>.yml`, in front of its own nginx lis
 127.0.0.1 that serves only that site, with `HTTPS on` and the visitor's address from
 `CF-Connecting-IP`. `yard untunnel` deletes the Cloudflare tunnel Yard made, and names the
 DNS record it cannot delete; `yard doctor` reminds the user until the record is gone.
+
+### 5.7 Sharing on the tailnet
+
+`yard share` opens a site from the user's other devices over Tailscale, privately, designed in
+`docs/superpowers/specs/2026-11-25-yard-tailnet-sharing-design.md`. Each shared site is its own
+tailnet device, `share-<site>`, a unit running `yard-tailnet` (Yard's Rust binding over Tailscale's
+Go `tsnet`), which ends TLS with the device's ts.net certificate and forwards visitors to the site's
+own `proxy_protocol` listener on 127.0.0.1. Its device name (`<adjective>-<animal>-<hash>`, or
+`--name`'s prefix) lives in `[sites.<site>.share]`, its node key in the login keychain. A share is
+private and a tunnel public; the two never touch each other, and no tunnel surface says "share".
 
 ## 6. Daemon
 

@@ -134,6 +134,15 @@ Herd overwriting user config is one of the pain points Yard exists to fix. Keep 
   (`nginx::NginxCommand::test`). On failure, roll back the whole write set and return
   `NGINX_CONFIG_INVALID` with nginx's output. An nginx that cannot run at all is a
   warning on reconcile and a refusal on `yard restart nginx`.
+- A share (sharing spec §5, §6) is `[sites.<site>.share]` in `sites.toml`: `device` is written once
+  by `shares.add` (generated, or from `--name`) and never changed by Yard afterwards, `stopped =
+  true` only by `shares.remove` with `keep_device` and removed by `shares.add`; `shares.remove`
+  drops the table. A hand edit of `device` is checked (a DNS label no other share uses, else
+  `CONFIG_INVALID` at its line) and used at the next start. `state/shares.json` (device, DNS name,
+  key expiry, state; never the sign-in link) is Yard's state, written 0600 by yardd's monitor and
+  read by the CLI's doctor. `tailnet/<site>/` (0700) is tsnet's own directory (its certificate);
+  `shares.remove` deletes it unless `keep_device`. The node key is never a file: it is the login
+  keychain's item `dev.more.yard.tailnet`/`<site>`, written only by yardd through `security -i`.
 - A tunnel's `tunnels/<site>.yml` (M5) is generated (it names `sites.toml`, and `overrides_for`
   maps it there); `tunnels/` is a managed directory, so an ended tunnel's yml is removed. Its
   `nginx/tunnel-overrides/<site>.conf`, included only in that site's tunnel listener, is user-owned

@@ -16,6 +16,15 @@ triggers:
   effects, `yardd`), `yard-helper` (root), `yard-client` (the connection to yardd the CLI and
   Yard.app share; yard-proto and tokio only), `yard-cli` (`yard`), `yard-shim` (the PHP
   shims; depends on core and proto only, and reads the TOMLs without a daemon).
+- `yard-tailnet` (sharing spec §9) is the one crate with Go in it: `crates/yard-tailnet/go/` is
+  Yard's binding over Tailscale's `tsnet` (`go.mod`/`go.sum` committed, `tailscale.com` pinned),
+  built by `build.rs` into a C archive with `-trimpath -mod=readonly -tags
+  ts_omit_peerapiserver,ts_omit_logtail` and `GOTOOLCHAIN=local`, so `cargo build`/`test --workspace`
+  need Go 1.27.4+ (`brew install go`). The Go side only wraps tsnet and is polled, never calls into
+  Rust; the logic (control socket, PROXY header, forwarding, redirect) is Rust and tested against a
+  fake node. No yardd test runs the real binary: they run the fake `yard-tailnet`. A
+  `tailscale.com` bump is reviewed like a `Cargo.lock` change; `go mod verify` and `go test ./...`
+  run in CI and the supply-chain workflow.
 - Yard.app is a second workspace in `app/` on Rust 1.98.1 (`app/rust-toolchain.toml`) with its own
   `Cargo.lock` and `deny.toml`; it uses yard-proto, yard-core and yard-client by path, so those three
   must build on 1.98.1 too. `yard-app-model` holds the app's decisions with no GPUI, tokio, files or

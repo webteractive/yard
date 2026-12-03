@@ -285,8 +285,8 @@ A wash under danger text at .15 keeps 4.5:1 for both themes' `*_text`.
   fills the rest of the height and scrolls itself. With no lines it shows "No log lines yet" in
   `text_secondary`.
 - **Empty state**: inside the table's area, 120 pt tall and centred. It has one line of `body`
-  `text_secondary` plus at most one button, for example "No tunnels. Share a site to get a public
-  URL." with Share…, or "No Node versions installed." with Install….
+  `text_secondary` plus at most one button, for example "No tunnels. Tunnel a site to get a public
+  URL." with Tunnel…, or "No Node versions installed." with Install….
 - **Sheet**: drops from the top of the content, 460 wide, `surface`, `xl` radius, shadow. Its title is
   `section` and each field has a visible `secondary` label above it, using the same text as its
   accessibility label. The buttons are right-aligned (Cancel, then Primary). It keeps the backdrop at
@@ -405,14 +405,14 @@ Row actions move into the selected version's group box. That removes 20 buttons 
 
 **Tunnels**
 ```
-│ Tunnels                                                         [Share…]     │
+│ Tunnels                                                        [Tunnel…]     │
 │ Site    Kind    URL                                     State                │
 │ chk-t   quick   https://quick-29000.trycloudflare.com   (● ready) [Copy][Open] Stop│
-│   (empty: "No tunnels. Share a site to get a public URL.")                   │
+│   (empty: "No tunnels. Tunnel a site to get a public URL.")                  │
 │ Domains for named tunnels                                    [Add domain…]   │
 │ example.com    signed in                                           Remove    │
 ```
-Share… opens a sheet (a site picker, Quick or Named, a host) in place of the two inline fields. The
+Tunnel… (Share… until 2026-12-03) opens a sheet (a site picker, Quick or Named, a host) in place of the two inline fields. The
 fields keep their ids.
 
 **Ports**
@@ -533,7 +533,7 @@ as `app.md` requires.
     `service:<n>:port`, `:sleep`, `:remove` and `php:<v>:uninstall` from rows, so update
     `app/scripts/checklist.sh` and `checklist-installs.sh` to select the row first, in the same change.
     The ids stay the same.
-15. **Sheets for inline forms**: Tunnels Share… and Add domain…, Ports Range…, Node Install
+15. **Sheets for inline forms**: Tunnels Tunnel… and Add domain…, Ports Range…, Node Install
     (`screens/tunnels.rs`, `screens/ports.rs`, `screens/node.rs`, `sites/forms.rs` or a new
     `screens/forms.rs`). The field ids stay; the checklist opens the sheet first.
 16. **Sidebar groups and order** (§3.1): `window/main.rs:122-134,301-350`. Group labels are plain

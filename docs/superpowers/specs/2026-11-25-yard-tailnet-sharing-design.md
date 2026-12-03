@@ -314,3 +314,44 @@ or a sibling block), the exact `ShareState` variants and the protocol version, t
 names, how the fake unit is driven, the redirect on port 80, the sign-in wait, and how a dev
 server that checks Host (Vite's `allowedHosts`) is documented: Yard passes the device's Host
 unchanged, so such a server needs `.ts.net` allowed, as it already needs `.yard`.
+
+## 13. What the build decided (2026-12-03)
+
+Built on main from `docs/superpowers/plans/2026-12-03-yard-share.md`, with protocol 2.18.
+
+- **Rulings the plan made for the maintainer to check:** a hand edit of `device` in `sites.toml` is
+  used at the next start (the unit restarts with the new name and Tailscale issues a new
+  certificate), since yardd cannot refuse an edit to a file; only `--name` on an existing share is
+  refused. `shares.add` answers at once instead of running as a job, so the sign-in link travels
+  only in its answer and in `share_changed`, never in job lines the app's Activity keeps.
+  `--keep-device` writes `stopped = true` in `[sites.<site>.share]`, and `yard share` removes it.
+  The Go side never calls back into Rust: Rust polls it for the status and for node state whose
+  write count moved.
+- **Versions:** `tailscale.com` v1.106.3, the newest stable release on the build day, which needs
+  Go 1.27.4; `build.rs` asks for that and runs Go with `GOTOOLCHAIN=local`.
+- **The tailnet must have MagicDNS and HTTPS certificates on:** tsnet's `ListenTLS` refuses
+  otherwise, and the share reports `failed` with tsnet's reason (doctor and `yard share` show it).
+- **Sign-in links never reach a log:** the Go side replaces any link on Tailscale's login host, in
+  any case or scheme, and any control server's `/a/` link, before tsnet's lines reach the unit's log.
+- **Port 80 redirects only to the device's own name;** until the device has a valid DNS name a
+  visitor on 80 is closed without an answer, so an empty name cannot make an open redirect.
+- **The node state store** is one in-memory map serialized to a blob; a write to the Keychain goes
+  through `security -i` on stdin and is read back, since `security -i` exits 0 when the command
+  inside it failed. Only a site name can name an item.
+- **yardd and orphans:** a killed yardd's `yard-tailnet` is asked for node state it never saved
+  before it is stopped, and a stopping yardd makes one last save pass, so a restart does not cost
+  a device its sign-in. One lock covers each monitor pass and `shares.remove`, so a pass cannot
+  write a removed share's key back.
+- **The WireGuard port** is an `auto` entry probed as UDP on the wildcard addresses (what tsnet
+  binds); a share's unit is health-checked through its control socket, as it opens no local TCP
+  port.
+- **Doctor** has no info level, so a renamed device is said in its `share:<site>` ok message.
+- **Words:** the tunnel surface's "share" moved to tunnel words everywhere, yardd's messages
+  included (`SITE_TUNNELLED`, doctor's tunnel check, `yard env`'s tunnel note); tests fail if the
+  CLI's or the app's tunnel source says "share" again. `sites.info` carries the site's tunnel and
+  share, and `yard info` shows both, each saying whether it is public.
+- **Fakes for scratch roots:** yardd reads `YARD_TAILNET` and `YARD_SECURITY`, so
+  `checklist-installs.sh`'s scratch yardd runs the fake `yard-tailnet` and `security`; without them
+  a share there would make a real tailnet device and write the login keychain.
+- **Not yet run:** `scripts/e2e-share.sh` (it makes a device on the maintainer's tailnet),
+  `checklist-installs.sh`'s SH1/SH2, the release bundle check, and the visit from a phone.

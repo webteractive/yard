@@ -4,7 +4,7 @@
 #
 #   app/scripts/bundle.sh                    a dev build for this Mac, sealed ad hoc
 #   app/scripts/bundle.sh --release <dir>    the release layout: also copies yard, yardd,
-#                                            yard-helper and yard-shim from <dir> (the root
+#                                            yard-helper, yard-shim and yard-tailnet from <dir> (the root
 #                                            workspace's target/release) into
 #                                            Contents/Helpers/, and leaves signing to
 #                                            scripts/release.sh
@@ -48,7 +48,7 @@ plutil -lint "$plist" >/dev/null
 executables=("$bundle/Contents/MacOS/Yard")
 if [[ -n "$helpers_from" ]]; then
   mkdir -p "$bundle/Contents/Helpers"
-  for bin in yard yardd yard-helper yard-shim; do
+  for bin in yard yardd yard-helper yard-shim yard-tailnet; do
     cp "$helpers_from/$bin" "$bundle/Contents/Helpers/$bin"
     executables+=("$bundle/Contents/Helpers/$bin")
   done

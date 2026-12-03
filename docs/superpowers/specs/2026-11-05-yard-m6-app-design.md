@@ -592,7 +592,7 @@ in it rather than dropped). A picker's popup closes on a click outside it. Confi
   - Services the `.yard` asks for (`SiteDetail.services`) with met or missing; needs and a
     missing Node with **Install…** (the settle flow, §11.1); `project_error` and
     `ignored_managed_file` as notes with their hint.
-  - Tunnel: the URL and state, or **Share…** (§8.2 Tunnels).
+  - Tunnel: the URL and state, or **Tunnel…** (§8.2 Tunnels).
   - Actions: **Open in browser**, **Open in editor**, **Reveal in Finder**, **Open in Terminal**,
     **Edit nginx override** (opens `nginx/overrides/<site>.conf`), **Copy .env** (the text `yard
     env` prints, from `yard_core::present::env_text`)
@@ -625,8 +625,10 @@ in it rather than dropped). A picker's popup closes on a click outside it. Confi
   **Uninstall** (job); **Install…** takes a spec (`22`, `lts/iron`); **Show available** runs
   `node.list { available: true }` once, on request (it asks nodejs.org).
 - **Tunnels:** each tunnel (site, kind, URL, state, last error) with **Copy URL**, **Open**, and
-  **Stop sharing** (`tunnels.remove`, with **Keep the Cloudflare tunnel** for a named one; the
-  result's `dns_left` is shown as records to delete in Cloudflare). **Share…**: site, quick or
+  **Stop tunnel** (`tunnels.remove`, with **Keep the Cloudflare tunnel** for a named one; the
+  result's `dns_left` is shown as records to delete in Cloudflare). **Tunnel…** (named Share… until
+  2026-12-03, when "share" came to mean only `yard share`; the Shares screen beside Tunnels is
+  sharing spec §5.1): site, quick or
   named; a named one takes a host under a set-up domain (`tunnels.domains`) and **Overwrite an
   existing DNS record** for `TUNNEL_DNS_EXISTS`. **Domains**: list, **Add…** (the
   `tunnels.domain_add` job; its output lines show the sign-in URL as a link, and the form says

@@ -14,7 +14,10 @@ hands the sockets to yardd. Root never runs nginx. The `yard` CLI and Yard.app t
 daemon over a unix socket.
 
 The root workspace holds the daemon, helper, CLI, shims and their shared crates; `crates/` lists
-them. Yard.app is a second workspace in `app/` (Rust and GPUI) on its own toolchain.
+them. `crates/yard-tailnet` is `yard share`'s device: Yard's own binding over Tailscale's Go `tsnet`,
+which its `build.rs` builds with Go into a C archive (`crates/yard-tailnet/go/`), and the
+`yard-tailnet` binary yardd runs once per shared site. Yard.app is a second workspace in `app/`
+(Rust and GPUI) on its own toolchain.
 
 ## Prerequisites
 
@@ -22,6 +25,10 @@ them. Yard.app is a second workspace in `app/` (Rust and GPUI) on its own toolch
 - Rust 1.92 from rustup (`rust-toolchain.toml` pins it). Homebrew's `rust` formula ignores
   the pin, so use rustup instead of it. Yard.app needs Rust 1.98.1 (`app/rust-toolchain.toml`)
   and Xcode 26 for the macOS 26 SDK.
+- Go 1.27.4 or later (`brew install go`), which `cargo build` and `cargo test` of the root workspace
+  need for `yard-tailnet`; its `build.rs` says so when Go is missing or older, and never downloads
+  a toolchain. The pinned `tailscale.com` is in `crates/yard-tailnet/go/go.mod`; a bump is reviewed
+  like a `Cargo.lock` change, and `go mod verify` and `go test ./...` run there in CI.
 - nginx, dnsmasq and PHP from Homebrew; Yard runs them itself. `yard start` installs nginx
   and dnsmasq when they are missing, after asking (`--yes` does not ask), and `yard link`
   installs the PHP a project needs. `yard tunnel` also needs `brew install cloudflared`, and
@@ -119,6 +126,15 @@ up what they add:
   uninstalled, and that removing the recipes removes their links. It needs yardd built from this
   checkout, Apple's python3 and the network, refuses to start while either recipe, its install or
   link exists, and puts `yard.toml` and `sites.toml` back once the recipes are gone.
+
+- `e2e-share.sh` checks `yard share` (sharing spec §10): it shares a scratch site, waits while the
+  maintainer signs the new device in to his tailnet, curls its `https://….ts.net/` URL from this Mac
+  (HTTPS on, a tailnet visitor address, the device's host, port 80 redirecting), checks no new TCP
+  listener appeared outside loopback and 1.1.1.1 does not resolve the name, then unshares and checks
+  the Keychain item and `~/.yard/tailnet/<site>` are gone. It needs yardd built from this checkout,
+  this Mac on the tailnet through the Tailscale app, MagicDNS and HTTPS certificates on in the
+  admin console, and the network; it refuses to start while any site is shared. A visit from a
+  phone is the maintainer's own step.
 
 The scripts that add or use instances check that the listeners on 3306, 5432 and 6379 (DBngin,
 Postgres.app) come out unchanged, leaving out a port Yard's own instance holds: it sleeps and wakes

@@ -27,6 +27,21 @@ jobs:
       - name: Toolchain
         run: rustup show active-toolchain
 
+      # yard-tailnet's build.rs builds Tailscale's tsnet with Go (sharing spec §9); go.mod says
+      # which Go it needs.
+      - name: Go
+        uses: actions/setup-go@v6
+        with:
+          go-version-file: crates/yard-tailnet/go/go.mod
+          cache-dependency-path: crates/yard-tailnet/go/go.sum
+
+      - name: Go modules
+        working-directory: crates/yard-tailnet/go
+        run: |
+          go version
+          go mod verify
+          go test ./...
+
       - name: Format
         run: cargo fmt --all --check
 

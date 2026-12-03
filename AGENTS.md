@@ -288,9 +288,12 @@ from M6, `Yard.app` (Rust, GPUI) are pure JSON-RPC clients of the daemon.
   real certificate so passkeys and Secure cookies work. Each shared site is its own tailnet
   device, run by a `yard-tailnet` unit built from Yard's own Rust binding over Tailscale's Go
   `tsnet` (Go becomes a build dependency). It is its own command, not a tunnel provider: a
-  tunnel is public. Designed in `docs/superpowers/specs/2026-11-25-yard-tailnet-sharing-design.md`
+  tunnel is public, and since this change no tunnel surface says share. Designed in `docs/superpowers/specs/2026-11-25-yard-tailnet-sharing-design.md`
   (approved 2026-12-03) and planned in `docs/superpowers/plans/2026-12-03-yard-share.md`
-  (approved 2026-12-03, run natively, its final review native too).
+  (approved 2026-12-03, run natively, its final review native too). Built on main on 2026-12-03
+  with protocol 2.18 (`tailscale.com` v1.106.3, Go 1.27.4+); the spec's §13 lists what the build
+  decided. `scripts/e2e-share.sh`, `checklist-installs.sh`'s SH1/SH2 and the check from a phone
+  have not run yet (the script makes a device on the maintainer's tailnet).
 - PHP trusts Yard's CA (maintainer, 2026-11-17, from a cURL error 60 found moving the main Mac's
   Herd sites): reconcile writes `php/<v>/ca-bundle.pem` (brew's `ca-certificates` and
   `yard-ca.pem`) once a CA exists, and Yard's `php.ini` names it as `openssl.cafile` and
@@ -405,8 +408,9 @@ spec's milestone notes and in older rules means the maintainer's main Mac, where
    `brew uninstall rust` if it is there. `rustc --version` in the repo must print 1.92.
 3. `brew install shivammathur/php/php@8.4` (`yard start` installs nginx and dnsmasq when they
    are missing, after asking), plus `fnm` (Node), `cloudflared`
-   (tunnels), and `jq` and `shellcheck` for the e2e scripts. Ask the maintainer before each install
-   (homebrew rule). Never start them with `brew services`.
+   (tunnels), `go` 1.27.4 or later (`yard-tailnet`'s build, `yard share`), and `jq` and `shellcheck`
+   for the e2e scripts. Ask the maintainer before each install (homebrew rule). Never start them
+   with `brew services`.
 4. `cargo build --release`. The maintainer runs `sudo ./target/release/yard helper install` in a real
    terminal: an agent's shell, `!` included, has no tty for sudo's password.
 5. Put `yard` on PATH as a symlink, `ln -sf "$PWD/target/release/yard" ~/.local/bin/yard` (any
@@ -477,8 +481,8 @@ none). On a Mac without one, follow "Setting up a Mac" above and write down what
   /tmp/yard-dev` at the root). Without `--root` it finds the real LaunchAgent and talks to the real
   yardd. A GPUI build fills `app/target` with several GB: remove it when done.
 - `scripts/release.sh X.Y.Z [--no-publish | --adhoc]` — a release (M7 spec §8.1): builds the
-  root binaries and `app/scripts/bundle.sh --release` (the app with `yard`, `yardd`, `yard-helper`
-  and `yard-shim` in `Contents/Helpers/`), signs inside out with the keychain's Developer ID by
+  root binaries and `app/scripts/bundle.sh --release` (the app with `yard`, `yardd`, `yard-helper`,
+  `yard-shim` and `yard-tailnet` in `Contents/Helpers/`), signs inside out with the keychain's Developer ID by
   SHA-1 (`YARD_SIGN_IDENTITY` overrides), notarizes through the `notary` keychain profile, staples,
   and writes `dist/X.Y.Z/` (zip, DMG, `SHA256SUMS`, `latest.json`). `--no-publish` and `--adhoc`
   put the version bump back; `--adhoc` seals ad hoc, skips Apple, and names every file `-adhoc`.
@@ -519,14 +523,18 @@ none). On a Mac without one, follow "Setting up a Mac" above and write down what
   it made unless `--keep`. Other apps are driven only through accessibility (Apple Events to
   TextEdit or Finder would ask for Automation permission). A full run takes about 12 minutes; do
   not edit the script while it runs (bash reads it as it goes). `shellcheck` stays clean.
-- `app/scripts/checklist-installs.sh [--keep]` — the M6 checklist items that install, share or need
-  a password, against a scratch yardd on `/tmp/yard-check-installs` whose brew (`YARD_BREW_PREFIX`,
-  `/tmp/yard-check-installs-brew`) is the test suite's fake: `yard-fake-unit` as brew, nginx,
-  dnsmasq, php-fpm, fnm and cloudflared, so nothing is installed, no tunnel is public and no
-  password is typed. B3 (onboarding's helper step opens Terminal; the `sudo` it starts is stopped
+- `app/scripts/checklist-installs.sh [--keep]` — the M6 checklist items that install, tunnel or
+  share or need a password, against a scratch yardd on `/tmp/yard-check-installs` whose brew
+  (`YARD_BREW_PREFIX`, `/tmp/yard-check-installs-brew`) is the test suite's fake: `yard-fake-unit` as
+  brew, nginx, dnsmasq, php-fpm, fnm and cloudflared, and whose `yard-tailnet` and `security` are the
+  fakes too (`YARD_TAILNET`, `YARD_SECURITY`, which yardd reads as it reads `YARD_BREW_PREFIX`), so
+  nothing is installed, no tunnel is public, no tailnet device is made, the login keychain is not
+  written and no password is typed. B3 (onboarding's helper step opens Terminal; the `sudo` it starts is stopped
   at its password), Set up Yard… from the menu and the Overview, P2 (install progress, a second
   install waiting and cancelled), P3's add and remove, M5 (the Xdebug submenu follows xdebug), the
-  trust question (MinIO from the untrusted `minio/stable`), N2 and T1/T2. Same ports as
+  trust question (MinIO from the untrusted `minio/stable`), N2, T1/T2 (Tunnel…, then Stop tunnel)
+  and SH1/SH2 (Share… shows Sign in… while the fake device needs login, then its URL; Unshare ends
+  it and forgets its key). Same ports as
   `checklist.sh` minus the instances' (MinIO on 28900), so run them one after the other. It needs
   `target/release/{yard,yardd,yard-fake-unit}`, `app/target/Yard.app` and `swift` (P2 reads the job
   cards through `app/scripts/axdump.swift`, the AX API itself); about 3 minutes.
@@ -709,6 +717,19 @@ none). On a Mac without one, follow "Setting up a Mac" above and write down what
   `sites.toml` after the recipes are gone (so yardd writes no default into them), removes the
   sealed jq install, and fails if Herd's resolver changed; ask the maintainer first.
   `shellcheck scripts/e2e-runtimes.sh` stays clean.
+- `scripts/e2e-share.sh` — real-machine `yard share` check after `e2e-m1.sh` (sharing spec §10):
+  links a scratch PHP site under `$TMPDIR` whose page prints `HTTPS`, `REMOTE_ADDR` and
+  `HTTP_HOST`, runs `yard share` on it (the maintainer signs the new device in to his tailnet in the
+  browser it opens), curls the `https://….ts.net/` URL from this Mac and checks `HTTPS=on`, a
+  `100.`/`fd7a:` visitor and the device's host, and that port 80 answers a 308 to https; checks
+  `lsof -nP -iTCP -sTCP:LISTEN` gained no listener outside loopback and `dig @1.1.1.1` has no answer
+  for the name; then `yard unshare` and checks `security find-generic-password -s
+  dev.more.yard.tailnet -a <site>` exits 44 and `~/.yard/tailnet/<site>` is gone. It needs yardd
+  built from this checkout (it compares the commit), this Mac on the tailnet through the Tailscale
+  app, MagicDNS and HTTPS certificates on in the admin console, jq, dig and the network; it refuses
+  to start while any site is shared, backs up and restores `sites.toml` and `ports.toml`, and fails
+  if Herd's resolver changed. It makes a device on the maintainer's tailnet: ask him first. A visit
+  from his phone is his own step. `shellcheck scripts/e2e-share.sh` stays clean.
 
 ## Verifying a change on a real machine
 
@@ -743,6 +764,12 @@ Mac that is not set up yet, follow Machines → Setting up a Mac first.
 - `crates/yard-helper` — the root helper.
 - `crates/yard-client` — the connection to yardd that the CLI and Yard.app share (M6).
 - `crates/yard-cli` — the `yard` binary.
+- `crates/yard-tailnet` — `yard share`'s device (sharing spec §6, §9): Yard's own binding over
+  Tailscale's Go `tsnet` (`go/`, a C archive `build.rs` builds with Go 1.27.4+, `tailscale.com`
+  pinned in `go.mod`; the C API polls and never calls back), and the `yard-tailnet` binary yardd
+  runs as the unit `share-<site>`: it answers yardd's control socket (`yard_core::share::control`),
+  starts the device only on `init`, ends TLS with the device's ts.net certificate and forwards each
+  visitor to nginx's share listener behind a PROXY v1 header.
 - `crates/yard-shim` — the `php`/`composer`/`pecl`/`phpize`/`php-config` and `node`/`npm`/`npx` shims, one binary
   dispatching on `argv[0]`; it reads the TOMLs itself and runs without a daemon. `composer` runs
   from the carried Composer recipe (runtimes spec §9). `php` and `composer` ask yardd's

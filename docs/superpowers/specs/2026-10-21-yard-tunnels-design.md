@@ -18,8 +18,10 @@ questions only the maintainer can answer are in §16.
 
 ## 1. Intent
 
-Share a site Yard serves at a public HTTPS URL through a cloudflared tunnel, with one
-command and no inbound port opened on the Mac.
+Put a site Yard serves on the internet at a public HTTPS URL through a cloudflared tunnel, with
+one command and no inbound port opened on the Mac. (Until 2026-12-03 this spec and the tunnel
+surface said "share"; that word now means only a private share on the tailnet, `yard share`, so the
+quoted output below uses tunnel words, as the CLI and the app do.)
 
 Why:
 
@@ -156,7 +158,7 @@ Once a domain is set up, `yard tunnel` with neither `--quick` nor `--host` asks:
 
 ```
 $ yard tunnel
-Share blog at:
+Tunnel blog at (public):
   1) a random URL on trycloudflare.com (until yardd stops)
   2) blog.example.com
   3) another name on a domain you set up
@@ -195,15 +197,16 @@ of `tunnels`, never of `tunnel`, where they would read as a site name **(builder
 
 `--help` text (first lines):
 
-- `tunnel`: "Share a site at a public URL through a cloudflared tunnel. --quick gives a
-  random trycloudflare.com URL that lasts until yardd stops; --host gives a name on a domain
-  you set up with yard tunnels domain add, which stays until yard untunnel. With neither,
-  it asks when a domain is set up, and makes a quick tunnel when none is."
+- `tunnel`: "Put a site on the internet at a public URL through a cloudflared tunnel. --quick
+  gives a random trycloudflare.com URL that lasts until yardd stops; --host gives a name on a
+  domain you set up with yard tunnels domain add, which stays until yard untunnel. With neither,
+  it asks when a domain is set up, and makes a quick tunnel when none is. Anyone with the URL
+  reaches the site."
 - `tunnels domain add`: "Sign in to Cloudflare in your browser and pick a domain that
   yard tunnel --host may use."
-- `untunnel`: "Stop sharing a site. For a named tunnel, also deletes the Cloudflare tunnel
-  Yard created; the DNS record is left for you to delete."
-- `tunnels`: "List the sites shared through tunnels, with their public URLs and state."
+- `untunnel`: "Take a site off the internet. For a named tunnel, also deletes the Cloudflare
+  tunnel Yard created; the DNS record is left for you to delete."
+- `tunnels`: "List the sites on the internet through tunnels, with their public URLs and state."
 
 `tunnel` and `untunnel` are jobs (cloudflared talks to Cloudflare and can take seconds);
 the CLI streams their progress like `yard php install`, and Ctrl-C cancels.
@@ -215,7 +218,7 @@ Quick tunnel:
 ```
 $ yard tunnel
 Starting a quick tunnel for blog…
-Shared blog → https://example-words-here.trycloudflare.com
+Tunnelled blog → https://example-words-here.trycloudflare.com (public)
   Anyone with this URL reaches blog until yardd stops or you run yard untunnel.
   For the app: APP_URL=https://example-words-here.trycloudflare.com
 ```
@@ -226,7 +229,7 @@ Named tunnel:
 $ yard tunnel --host blog.example.com
 Creating the Cloudflare tunnel yard-blog…
 Routing blog.example.com to it…
-Shared blog → https://blog.example.com (named tunnel yard-blog)
+Tunnelled blog → https://blog.example.com (public, named tunnel yard-blog)
   It stays up whenever yardd runs, until yard untunnel.
   For the app: APP_URL=https://blog.example.com
 ```
@@ -255,7 +258,7 @@ shop   https://example-words.trycloudflare.com   quick  connecting  -
 For agents and scripts: yard tunnels --json
 ```
 
-Empty: `No tunnels. Share a site with yard tunnel, run inside it.`
+Empty: `No tunnels. Put a site on the internet with yard tunnel, run inside it.`
 
 STATE is the unit's state, refined by `/ready`: `connecting` (running, not yet connected to
 Cloudflare's edge), `ready`, `backoff`, `failed`, `stopped`.
