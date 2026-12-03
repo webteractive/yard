@@ -18,6 +18,7 @@ pub mod project;
 pub mod render;
 pub mod runtimes;
 pub mod services;
+pub mod share;
 pub mod shim;
 pub mod sites;
 pub mod sources;

@@ -512,3 +512,8 @@ fn a_key_that_is_another_engines_port_entry_is_refused() {
         engines.errors()
     );
 }
+
+#[test]
+fn share_names_are_reserved_for_recipes() {
+    assert!(EngineKey::new("share-x").unwrap().is_reserved());
+}

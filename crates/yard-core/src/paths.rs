@@ -117,6 +117,21 @@ impl Paths {
         self.root.join("state/tunnels.json")
     }
 
+    /// A share's tsnet state directory (its certificate cache; the node key is in the Keychain).
+    pub fn tailnet_dir(&self, site: &str) -> PathBuf {
+        self.root.join("tailnet").join(site)
+    }
+
+    /// What yardd last heard from each share, without its sign-in link.
+    pub fn shares_state(&self) -> PathBuf {
+        self.root.join("state/shares.json")
+    }
+
+    /// The control socket of a share's `yard-tailnet`.
+    pub fn share_socket(&self, site: &str) -> PathBuf {
+        self.run_dir().join(format!("{}.sock", crate::share::unit(site)))
+    }
+
     /// Generated nginx blocks for services that have a web console (`minio.<tld>`).
     pub fn nginx_services_dir(&self) -> PathBuf {
         self.root.join("nginx/services")
@@ -373,6 +388,14 @@ mod tests {
 
     fn v(s: &str) -> PhpBuild {
         s.parse().unwrap()
+    }
+
+    #[test]
+    fn share_paths() {
+        let p = Paths::new("/r");
+        assert_eq!(p.tailnet_dir("blog"), Path::new("/r/tailnet/blog"));
+        assert_eq!(p.shares_state(), Path::new("/r/state/shares.json"));
+        assert_eq!(p.share_socket("blog"), Path::new("/r/run/share-blog.sock"));
     }
 
     #[test]

@@ -7,6 +7,8 @@ rust-version.workspace = true
 publish.workspace = true
 
 [dependencies]
+# share::generate draws device names from arc4random.
+libc = "0.2.191"
 plist = "1.10.1"
 # Pinned as yard-cli pins it: present::state_text parses RFC 3339 times.
 time = { version = "0.3.55", features = ["parsing", "formatting", "macros"] }

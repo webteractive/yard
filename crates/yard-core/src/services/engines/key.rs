@@ -13,8 +13,9 @@ pub struct EngineKey(String);
 const RESERVED: [&str; 7] = ["mysql", "postgres", "minio", "emailulator", "nginx", "dnsmasq", "mail"];
 
 /// Prefixes of Yard's own unit and port-entry names (`tunnel-<site>`, `nginx-tunnel-<site>`,
-/// `php-fpm-<v>`, `emailulator-smtp`), and of the versioned built-ins' instances.
-const RESERVED_PREFIXES: [&str; 6] = ["mysql-", "postgres-", "tunnel-", "nginx-", "php-fpm", "emailulator-"];
+/// `share-<site>`, `php-fpm-<v>`, `emailulator-smtp`), and of the versioned built-ins' instances.
+const RESERVED_PREFIXES: [&str; 7] =
+    ["mysql-", "postgres-", "tunnel-", "share-", "nginx-", "php-fpm", "emailulator-"];
 
 impl EngineKey {
     /// Checks the syntax only; whether an engine has the key is the set's to say.

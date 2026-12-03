@@ -6588,6 +6588,7 @@ dependencies = [
 name = "yard-core"
 version = "0.1.11"
 dependencies = [
+ "libc",
  "plist",
  "serde",
  "serde_json",

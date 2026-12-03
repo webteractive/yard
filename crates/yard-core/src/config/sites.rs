@@ -33,6 +33,24 @@ pub struct SiteEntry {
     pub runtimes: BTreeMap<String, crate::runtimes::version::VersionSpec>,
     /// `[sites.<name>.tunnel]`: the site is shared through a named tunnel (tunnels spec §6).
     pub tunnel: Option<TunnelEntry>,
+    /// `[sites.<name>.share]`: the site is shared on the tailnet (tailnet sharing spec §5).
+    pub share: Option<ShareEntry>,
+}
+
+/// A share: the tailnet device's name, written by Yard at the first share, and whether
+/// `yard unshare --keep-device` stopped it.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ShareEntry {
+    pub device: toml::Spanned<String>,
+    #[serde(default)]
+    pub stopped: bool,
+}
+
+impl ShareEntry {
+    pub fn device(&self) -> &str {
+        self.device.get_ref()
+    }
 }
 
 /// A named tunnel: `host` on a domain set up with `yard tunnels domain add`, through the
@@ -70,6 +88,7 @@ pub fn parse_sites(text: Option<&str>, file: &Path) -> Result<SitesConfig, YardE
     };
     let raw: Raw = toml::from_str(text).map_err(|e| config_error(file, text, e.span(), e.message()))?;
     check_tunnels(&raw.sites, text, file)?;
+    check_shares(&raw.sites, text, file)?;
     for (name, site) in &raw.sites {
         if let Some(k) = site.runtimes.keys().find(|k| !crate::runtimes::recipe::runtime_key(k)) {
             let message =
@@ -102,6 +121,27 @@ fn check_tunnels(sites: &BTreeMap<String, SiteEntry>, text: &str, file: &Path) -
         }
         if let Some(other) = seen.insert(t.host(), name) {
             return error(t.host.span(), format!("tunnel host {} is already {other}'s", t.host()));
+        }
+    }
+    Ok(())
+}
+
+/// Each share's device is a DNS label no other site's share uses.
+fn check_shares(sites: &BTreeMap<String, SiteEntry>, text: &str, file: &Path) -> Result<(), YardError> {
+    let mut shares: Vec<(&str, &ShareEntry)> =
+        sites.iter().filter_map(|(name, s)| Some((name.as_str(), s.share.as_ref()?))).collect();
+    shares.sort_by_key(|(_, s)| s.device.span().start);
+    let mut seen: BTreeMap<&str, &str> = BTreeMap::new();
+    for (name, s) in shares {
+        let error = |message: String| Err(config_error(file, text, Some(s.device.span()), &message));
+        if !crate::share::valid_device(s.device()) {
+            return error(format!(
+                "share device {:?} must be lowercase letters, digits and -, 1 to 63 characters, not starting or ending with -",
+                s.device()
+            ));
+        }
+        if let Some(other) = seen.insert(s.device(), name) {
+            return error(format!("share device {} is already {other}'s", s.device()));
         }
     }
     Ok(())
@@ -230,5 +270,38 @@ mod tests {
             "[sites.b]\npath = \"/b\"\n\n[sites.b.tunnel]\nhost = \"b.example.com\"\nprovider = \"ngrok\"\n";
         let e = parse_sites(Some(text), Path::new("/r/sites.toml")).unwrap_err();
         assert!(e.message.contains("cloudflared"), "{}", e.message);
+    }
+
+    #[test]
+    fn site_share_table_is_parsed() {
+        let text = "[sites.blog]\npath = \"/b\"\n\n[sites.blog.share]\ndevice = \"awesome-squid-k7m2q9\"\n";
+        let c = parse_sites(Some(text), Path::new("/r/sites.toml")).unwrap();
+        let s = c.sites["blog"].share.as_ref().unwrap();
+        assert_eq!((s.device(), s.stopped), ("awesome-squid-k7m2q9", false));
+        let c = parse_sites(Some(&format!("{text}stopped = true\n")), Path::new("/r/sites.toml")).unwrap();
+        assert!(c.sites["blog"].share.as_ref().unwrap().stopped);
+    }
+
+    #[test]
+    fn bad_share_device_is_config_invalid_at_its_line() {
+        for device in ["Blog-x", "", &"a".repeat(64), "a.b"] {
+            let text = format!("[sites.blog]\npath = \"/b\"\n\n[sites.blog.share]\ndevice = {device:?}\n");
+            let e = parse_sites(Some(&text), Path::new("/r/sites.toml")).unwrap_err();
+            assert_eq!(e.code, ErrorCode::ConfigInvalid, "{device}");
+            assert_eq!(e.data.unwrap()["line"], 5, "{device}");
+        }
+        let text =
+            "[sites.blog]\npath = \"/b\"\n\n[sites.blog.share]\ndevice = \"b-k7m2q9\"\nstopped = \"yes\"\n";
+        let e = parse_sites(Some(text), Path::new("/r/sites.toml")).unwrap_err();
+        assert_eq!(e.code, ErrorCode::ConfigInvalid);
+        assert_eq!(e.data.unwrap()["line"], 6);
+    }
+
+    #[test]
+    fn two_sites_cannot_share_one_device() {
+        let text = "[sites.a.share]\ndevice = \"x-k7m2q9\"\n\n[sites.b]\npath = \"/b\"\n\n[sites.b.share]\ndevice = \"x-k7m2q9\"\n";
+        let e = parse_sites(Some(text), Path::new("/r/sites.toml")).unwrap_err();
+        assert_eq!(e.data.as_ref().unwrap()["line"], 8);
+        assert!(e.message.contains("is already a's"), "{}", e.message);
     }
 }
