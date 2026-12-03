@@ -7,8 +7,9 @@ import (
 )
 
 // A sign-in link enrolls the device into whichever account opens it, so none reaches a log
-// (sharing spec §2): every https link on Tailscale's login host is replaced, whatever its path.
-var loginLink = regexp.MustCompile(`https://login\.tailscale\.com/[^\s"'<>]*`)
+// (sharing spec §2): every link on Tailscale's login host is replaced, whatever its scheme,
+// case or path, and so is any link with a control server's /a/ sign-in path.
+var loginLink = regexp.MustCompile(`(?i)https?://(login\.tailscale\.com/|[^\s"'<>/]+/a/)[^\s"'<>]*`)
 
 func redact(line string) string {
 	return loginLink.ReplaceAllString(line, "<login link>")

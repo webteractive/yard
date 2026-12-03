@@ -58,9 +58,12 @@ func TestRedactDropsLoginURLs(t *testing.T) {
 		"To authenticate, visit:\n\n\thttps://login.tailscale.com/a/abc123\n",
 		"auth url https://login.tailscale.com/a/abc123?x=1, waiting",
 		"https://login.tailscale.com/admin/machines/xyz",
+		"go to: HTTPS://Login.Tailscale.COM/a/abc123",
+		"go to: http://login.tailscale.com/a/abc123",
+		"control at https://controlplane.example/a/abc123 now",
 	} {
 		got := redact(line)
-		if strings.Contains(got, "login.tailscale.com") || strings.Contains(got, "abc123") {
+		if strings.Contains(strings.ToLower(got), "login.tailscale.com") || strings.Contains(got, "abc123") {
 			t.Fatalf("%q came out as %q", line, got)
 		}
 		if !strings.Contains(got, "<login link>") {
