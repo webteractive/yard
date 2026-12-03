@@ -1,6 +1,6 @@
 //! Events pushed to subscribers after `subscribe`.
 
-use crate::{Holder, SiteInfo, TunnelInfo, UnitState, YardError};
+use crate::{Holder, ShareInfo, SiteInfo, TunnelInfo, UnitState, YardError};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -12,6 +12,8 @@ pub enum Topic {
     Ports,
     Jobs,
     Tunnels,
+    /// `share_changed` (protocol 2.18).
+    Shares,
     /// `reconciled` (protocol 2.11).
     State,
 }
@@ -56,6 +58,10 @@ pub enum Event {
     TunnelChanged {
         tunnel: Box<TunnelInfo>,
     },
+    /// A share's state, URL or sign-in link changed (protocol 2.18). Boxed, like `SiteAdded`.
+    ShareChanged {
+        share: Box<ShareInfo>,
+    },
     /// A reconcile finished (protocol 2.11): a client refetches what it shows. `config_error` is
     /// the reconcile's error, a TOML that does not parse among them; `null` when it went through.
     Reconciled {
@@ -84,6 +90,7 @@ impl Event {
             Event::PortConflict { .. } => Topic::Ports,
             Event::JobProgress { .. } | Event::JobFinished { .. } => Topic::Jobs,
             Event::TunnelChanged { .. } => Topic::Tunnels,
+            Event::ShareChanged { .. } => Topic::Shares,
             Event::Reconciled { .. } | Event::EnginesChanged | Event::RuntimesChanged => Topic::State,
             Event::Unknown => return None,
         })
@@ -151,5 +158,13 @@ mod tests {
         assert_eq!(serde_json::to_value(&done).unwrap()["result"]["site"], "blog");
         let changed = Event::TunnelChanged { tunnel: Box::new(crate::types::tests::sample_tunnel()) };
         assert_eq!(changed.topic(), Some(Topic::Tunnels));
+    }
+
+    #[test]
+    fn share_changed_is_topic_shares() {
+        let changed = Event::ShareChanged { share: Box::new(crate::types::tests::sample_share()) };
+        assert_eq!(changed.topic(), Some(Topic::Shares));
+        assert_eq!(serde_json::to_value(&changed).unwrap()["type"], "share_changed");
+        assert_eq!(serde_json::to_value(Topic::Shares).unwrap(), json!("shares"));
     }
 }

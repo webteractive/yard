@@ -107,6 +107,11 @@ pub const TUNNELS_DOMAIN_REMOVE: Method<TunnelDomainParams, Vec<TunnelDomain>> =
     Method::quick(methods::TUNNELS_DOMAIN_REMOVE);
 pub const TUNNELS_ADD: Method<TunnelAddParams, JobStarted> = Method::quick(methods::TUNNELS_ADD);
 pub const TUNNELS_REMOVE: Method<TunnelRemoveParams, JobStarted> = Method::quick(methods::TUNNELS_REMOVE);
+pub const SHARES_LIST: Method<(), Vec<ShareInfo>> = Method::quick(methods::SHARES_LIST);
+// Quick like sites.link: it writes the table and reconciles, and the sign-in link comes back
+// in the answer rather than in a job line (plan ruling).
+pub const SHARES_ADD: Method<ShareAddParams, ShareInfo> = Method::quick(methods::SHARES_ADD);
+pub const SHARES_REMOVE: Method<ShareRemoveParams, JobStarted> = Method::quick(methods::SHARES_REMOVE);
 // Each may wake a sleeping instance first, which takes up to 30 s.
 pub const DB_LIST: Method<DbListParams, Vec<DbInstanceList>> = Method::slow(methods::DB_LIST);
 pub const DB_CREATE: Method<DbCreateParams, DbCreated> = Method::slow(methods::DB_CREATE);
@@ -185,6 +190,9 @@ pub const NAMES: &[&str] = &[
     TUNNELS_DOMAIN_REMOVE.name,
     TUNNELS_ADD.name,
     TUNNELS_REMOVE.name,
+    SHARES_LIST.name,
+    SHARES_ADD.name,
+    SHARES_REMOVE.name,
     DB_LIST.name,
     DB_CREATE.name,
     DB_CONNECT.name,

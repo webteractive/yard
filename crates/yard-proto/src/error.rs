@@ -97,6 +97,12 @@ pub enum ErrorCode {
     TunnelNotReady,
     /// `unlink` or `unproxy` of a site shared through a named tunnel.
     SiteTunnelled,
+    /// `unlink` or `unproxy` of a site shared on the tailnet; the hint names `yard unshare`.
+    SiteShared,
+    /// The site has no share.
+    ShareNotFound,
+    /// The `yard-tailnet` binary is not beside yardd.
+    TailnetMissing,
     /// A `yard db` command could mean more than one instance; the message names them.
     DbServiceAmbiguous,
     /// There is no MySQL or PostgreSQL instance for a `yard db` command.

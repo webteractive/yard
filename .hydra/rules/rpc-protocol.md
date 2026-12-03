@@ -69,6 +69,13 @@ triggers:
   from. A committed `.yard` that needs its own Composer pin has a `SiteRuntime.error`
   (`RUNTIME_MISSING`, `data.needs_pin` the version, hint the line to add). `NodeList.default` stays
   a string, `""` while none is written.
+- Protocol 2.18 (tailnet sharing, sharing spec §5): `shares.list` (`[ShareInfo]`), `shares.add`
+  (`{site, name?}` → `ShareInfo`, a quick method so the sign-in link travels only in its answer and
+  in `share_changed`, never in a job line), `shares.remove` (`{site, keep_device?}` → a job whose
+  result is `ShareRemoved`), the `share_changed` event on the new topic `shares`, and
+  `SITE_SHARED`, `SHARE_NOT_FOUND`, `TAILNET_MISSING`. `ShareInfo.login_url` is set only while
+  `needs_login` and only for a `https://login.tailscale.com/` link; no file or log holds it. An
+  older yardd refuses `shares` in `subscribe`, so a client leaves it out against one.
 - Protocol 2.17 (user runtime recipes, runtimes spec §5.3, §13): the `runtimes_changed` event
   (topic `state`) follows `reconciled` when a recipe in `~/.yard/runtimes` was added, edited,
   broken or removed; `StatusInfo.runtime_errors` and `RuntimesList.errors` carry each recipe that

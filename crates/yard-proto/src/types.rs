@@ -953,6 +953,59 @@ pub struct TunnelDomain {
     pub logged_in: bool,
 }
 
+/// A share's state (tailnet sharing spec §6): `stopped` is a share kept with
+/// `yard unshare --keep-device`, which runs no unit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ShareState {
+    Starting,
+    /// `login_url` is the link to sign the device in.
+    NeedsLogin,
+    /// Signed in; the tailnet's admin must approve the device.
+    NeedsApproval,
+    Running,
+    Stopped,
+    Failed,
+    /// A state a newer yardd reports that this client does not know; never sent.
+    #[serde(other)]
+    Other,
+}
+
+/// One share (`shares.list`, `shares.add`, `share_changed`): a site on the tailnet as its own
+/// device, reachable on the tailnet only.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ShareInfo {
+    pub site: String,
+    /// The device name asked for (`sites.toml`).
+    pub device: String,
+    /// `https://<dns_name>/` once running.
+    pub url: Option<String>,
+    /// The name Tailscale gave the device, which is `device` unless that was taken.
+    pub dns_name: Option<String>,
+    pub state: ShareState,
+    /// Only while `needs_login`, and only a `https://login.tailscale.com/` link. Never logged
+    /// or written to a file.
+    pub login_url: Option<String>,
+    /// When the node key expires (RFC 3339), once signed in.
+    pub key_expiry: Option<String>,
+    /// `share-<site>`.
+    pub unit: String,
+    /// nginx's loopback listener for the share.
+    pub port: u16,
+    /// The device's WireGuard UDP port.
+    pub wg_port: u16,
+    pub last_error: Option<String>,
+}
+
+/// The `shares.remove` job's result: whether the device was signed out, or is left in the
+/// tailnet's admin console for the user to remove.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ShareRemoved {
+    pub site: String,
+    pub logged_out: bool,
+    pub left_in_console: bool,
+}
+
 /// What `db.command` builds a command for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -1593,6 +1646,37 @@ pub(crate) mod tests {
         assert_eq!(serde_json::to_value(ErrorCode::TunnelDnsExists).unwrap(), json!("TUNNEL_DNS_EXISTS"));
         let t = sample_tunnel();
         assert_eq!(serde_json::from_value::<TunnelInfo>(serde_json::to_value(&t).unwrap()).unwrap(), t);
+    }
+
+    pub(crate) fn sample_share() -> ShareInfo {
+        ShareInfo {
+            site: "blog".into(),
+            device: "awesome-squid-k7m2q9".into(),
+            url: Some("https://awesome-squid-k7m2q9.tailnet.example/".into()),
+            dns_name: Some("awesome-squid-k7m2q9.tailnet.example".into()),
+            state: ShareState::Running,
+            login_url: None,
+            key_expiry: Some("2027-05-01T00:00:00Z".into()),
+            unit: "share-blog".into(),
+            port: 29001,
+            wg_port: 29002,
+            last_error: None,
+        }
+    }
+
+    #[test]
+    fn share_wire_names() {
+        use crate::ErrorCode;
+        assert_eq!(serde_json::to_value(ShareState::NeedsLogin).unwrap(), json!("needs_login"));
+        assert_eq!(serde_json::to_value(ShareState::NeedsApproval).unwrap(), json!("needs_approval"));
+        assert_eq!(serde_json::from_value::<ShareState>(json!("paused")).unwrap(), ShareState::Other);
+        assert_eq!(serde_json::to_value(ErrorCode::SiteShared).unwrap(), json!("SITE_SHARED"));
+        assert_eq!(serde_json::to_value(ErrorCode::ShareNotFound).unwrap(), json!("SHARE_NOT_FOUND"));
+        assert_eq!(serde_json::to_value(ErrorCode::TailnetMissing).unwrap(), json!("TAILNET_MISSING"));
+        let s = sample_share();
+        assert_eq!(serde_json::from_value::<ShareInfo>(serde_json::to_value(&s).unwrap()).unwrap(), s);
+        let r = ShareRemoved { site: "blog".into(), logged_out: true, left_in_console: false };
+        assert_eq!(serde_json::from_value::<ShareRemoved>(serde_json::to_value(&r).unwrap()).unwrap(), r);
     }
 
     /// A newer yardd may send a value this build does not know; the answer still decodes, with

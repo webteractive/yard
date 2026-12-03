@@ -72,6 +72,9 @@ pub const TUNNELS_DOMAIN_ADD: &str = "tunnels.domain_add";
 pub const TUNNELS_DOMAIN_REMOVE: &str = "tunnels.domain_remove";
 pub const TUNNELS_ADD: &str = "tunnels.add";
 pub const TUNNELS_REMOVE: &str = "tunnels.remove";
+pub const SHARES_LIST: &str = "shares.list";
+pub const SHARES_ADD: &str = "shares.add";
+pub const SHARES_REMOVE: &str = "shares.remove";
 pub const DB_LIST: &str = "db.list";
 pub const DB_CREATE: &str = "db.create";
 pub const DB_CONNECT: &str = "db.connect";
@@ -151,6 +154,9 @@ pub const ALL: &[&str] = &[
     TUNNELS_DOMAIN_REMOVE,
     TUNNELS_ADD,
     TUNNELS_REMOVE,
+    SHARES_LIST,
+    SHARES_ADD,
+    SHARES_REMOVE,
     DB_LIST,
     DB_CREATE,
     DB_CONNECT,
@@ -403,6 +409,23 @@ pub struct TunnelRemoveParams {
     pub site: String,
     #[serde(default)]
     pub keep_tunnel: bool,
+}
+
+/// `shares.add`: share `site` on the tailnet. `name` is the device name's prefix, used only
+/// when the share's device is made.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ShareAddParams {
+    pub site: String,
+    #[serde(default)]
+    pub name: Option<String>,
+}
+
+/// `shares.remove`. `keep_device` keeps the device signed in and its name, marked stopped.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ShareRemoveParams {
+    pub site: String,
+    #[serde(default)]
+    pub keep_device: bool,
 }
 
 /// `tunnels.domain_add`: sign in to Cloudflare for `domain` (the zone to pick).
@@ -784,8 +807,20 @@ mod db_tests {
     use serde_json::json;
 
     #[test]
-    fn protocol_is_2_16() {
-        assert_eq!(crate::PROTOCOL_VERSION, "2.17");
+    fn protocol_is_2_18() {
+        assert_eq!(crate::PROTOCOL_VERSION, "2.18");
+    }
+
+    #[test]
+    fn share_methods_are_listed() {
+        assert_eq!([SHARES_LIST, SHARES_ADD, SHARES_REMOVE], ["shares.list", "shares.add", "shares.remove"]);
+        for name in ["shares.list", "shares.add", "shares.remove"] {
+            assert_eq!(ALL.iter().filter(|m| **m == name).count(), 1, "{name}");
+        }
+        let p: ShareRemoveParams = serde_json::from_value(json!({"site": "blog"})).unwrap();
+        assert!(!p.keep_device);
+        let p: ShareAddParams = serde_json::from_value(json!({"site": "blog"})).unwrap();
+        assert_eq!(p.name, None);
     }
 
     #[test]
