@@ -79,8 +79,10 @@ async fn follow(ctx: &Ctx, client: &mut Client, mut info: ShareInfo, proxied: bo
                     return Ok(0);
                 }
                 ShareState::Failed => {
-                    let why =
-                        info.last_error.clone().unwrap_or_else(|| format!("{} is not running", info.unit));
+                    let why = info
+                        .last_error
+                        .as_deref()
+                        .map_or_else(|| format!("{} is not running", info.unit), printable);
                     return Err(YardError::new(
                         ErrorCode::JobFailed,
                         format!("{} could not start: {why}", info.device),
@@ -110,7 +112,7 @@ async fn follow(ctx: &Ctx, client: &mut Client, mut info: ShareInfo, proxied: bo
         // A problem that does not stop the share (yardd waiting on a Keychain dialog, say), once.
         if info.last_error.is_some() && info.last_error != noted {
             if let Some(e) = &info.last_error {
-                eprintln!("note: {e}");
+                eprintln!("note: {}", printable(e));
             }
             noted = info.last_error.clone();
         }
@@ -135,6 +137,12 @@ async fn follow(ctx: &Ctx, client: &mut Client, mut info: ShareInfo, proxied: bo
             }
         }
     }
+}
+
+/// A share's error as one line for the terminal: it can carry text from tsnet and Tailscale's
+/// servers, so control characters are escaped rather than sent to the terminal.
+fn printable(text: &str) -> String {
+    text.chars().map(|c| if c.is_control() { c.escape_debug().to_string() } else { c.to_string() }).collect()
 }
 
 /// What `yard share` prints once the device runs.

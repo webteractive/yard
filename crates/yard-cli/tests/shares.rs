@@ -90,6 +90,22 @@ fn share_prints_the_sign_in_link_and_waits() {
 }
 
 #[test]
+fn a_share_error_reaches_the_terminal_without_control_characters() {
+    let mut waiting = share("needs_login");
+    waiting["last_error"] = json!("INTERNAL: boom\u{1b}]52;c;aGk=\u{7}\r\nfake line");
+    let d = MockDaemon::start_sequenced(&[
+        ("sites.list", vec![Ok(sites("/tmp/blog"))]),
+        ("shares.list", vec![Ok(json!([])), Ok(json!([waiting])), Ok(json!([share("running")]))]),
+        ("shares.add", vec![Ok(share("needs_login"))]),
+    ]);
+    let out = d.yard().args(["share", "blog"]).output().unwrap();
+    assert!(out.status.success(), "{}", stderr(&out));
+    let err = stderr(&out);
+    assert!(err.contains("note: INTERNAL: boom"), "{err}");
+    assert!(!err.contains('\u{1b}') && !err.contains('\u{7}') && !err.contains('\r'), "{err:?}");
+}
+
+#[test]
 fn share_says_once_when_the_keychain_waits() {
     let mut waiting = share("needs_login");
     waiting["last_error"] = json!("INTERNAL: waiting for Keychain access: answer the macOS dialog");
