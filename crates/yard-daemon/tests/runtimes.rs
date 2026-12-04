@@ -766,6 +766,37 @@ async fn run_defaults_toml_follows_a_good_yard_toml() {
 }
 
 #[tokio::test]
+async fn a_recipe_with_two_part_versions_can_move_its_default() {
+    // A recipe's versions are what it names them; `1.0` is exact when a version is exactly 1.0.
+    let d = prepared("").await;
+    for v in ["1.0", "1.1"] {
+        std::fs::create_dir_all(d.fx.brew.path().join(format!("tool-{v}/bin"))).unwrap();
+    }
+    let text = format!(
+        "schema = 1\nkey = \"tool\"\nname = \"Tool\"\n\n[shims.tool]\nexec = [\"{{home}}/bin/tool\"]\n\n\
+         [versions.\"1.0\"]\npath = \"{0}/tool-1.0\"\n\n[versions.\"1.1\"]\npath = \"{0}/tool-1.1\"\n",
+        d.fx.brew.path().display()
+    );
+    put_runtime_recipe(&d.fx.paths, "tool", &text);
+    let d = d.start().await;
+    let mut c = d.client().await;
+    runtimes_until(&mut c, |l| {
+        l["runtimes"].as_array().unwrap().iter().any(|r| r["key"] == "tool" && r["default"] == "1.1")
+    })
+    .await;
+    c.call("runtime.default", json!({"key": "tool", "spec": "1.0"})).await.unwrap();
+    assert!(
+        yard_toml(&d.fx.paths).contains("[runtimes.tool]\ndefault = \"1.0\""),
+        "{}",
+        yard_toml(&d.fx.paths)
+    );
+    // 1 still names more than one version: not a default.
+    let e = c.call("runtime.default", json!({"key": "tool", "spec": "1"})).await.unwrap_err();
+    assert_eq!(e.code, ErrorCode::InvalidArgument, "{e:?}");
+    d.shutdown().await.unwrap();
+}
+
+#[tokio::test]
 async fn runtime_default_refuses_a_prefix() {
     let d = prepared("").await;
     put_composer(&d.fx.paths, "2.2.32");

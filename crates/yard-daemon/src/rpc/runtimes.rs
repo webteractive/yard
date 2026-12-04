@@ -306,7 +306,8 @@ async fn set_default_only(ctx: &Context, p: RuntimeSpecParams) -> Result<Runtime
     let Some(newest) = matching.first() else {
         return Err(crate::runtimes::missing_spec(recipe, &spec));
     };
-    if !spec.is_exact() {
+    // Exact is three parts, or a version the recipe names that way (a user recipe's `1.0`).
+    if !spec.is_exact() && !matching.contains(&spec.to_string()) {
         return Err(YardError::new(
             ErrorCode::InvalidArgument,
             format!(

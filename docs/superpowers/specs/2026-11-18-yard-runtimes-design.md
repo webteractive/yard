@@ -755,3 +755,8 @@ with protocol 2.17. Where the build departs from the text above, this section is
   installed), Install… with a spec (for the carried Composer, or a recipe that lists none), and Make
   default and Uninstall per installed version. `checklist.sh` checks it with RT1 (a dropped-in recipe
   and then its error) and RT2 (Make default), since the scratch yardd allows no `file://` download.
+- **An exact version is what the recipe names** (2026-12-04): a default must be exact, and for a
+  user recipe whose versions have two parts (`1.0`, `1.1`) `1.0` is exact, as it names one version
+  in full; a spec of three parts is exact as before, and one that only begins a version (`1`, or
+  Composer's `2.2`) is still refused. RT2's first run found `runtime.default` refusing `1.0` for a
+  recipe yardd itself had given the default `1.1`.

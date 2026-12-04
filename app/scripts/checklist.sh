@@ -592,6 +592,8 @@ else
 fi
 rm -f "$root/runtimes/chkrt.toml"
 rm -rf "$root/chkrt-1.0" "$root/chkrt-1.1"
+# Back to Services, where V1's Add service… lives (RT1 left All runtimes open).
+ax tab Services >/dev/null
 
 # V1: add MinIO from the form; it runs as a job whose output Activity shows
 if [[ -d "$(brew --prefix)/opt/minio" ]]; then
