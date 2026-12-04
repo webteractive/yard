@@ -258,7 +258,8 @@ from M6, `Yard.app` (Rust, GPUI) are pure JSON-RPC clients of the daemon.
   owns; `yard runtimes check <file>`; doctor's `runtime:<key>`; and Yard.app's All runtimes screen.
   The spec's §23 lists what the build decided. `scripts/e2e-runtimes.sh` passed on the Mac mini on
   2026-12-04 on its first run against yardd built from b763e04 (maintainer approved the run);
-  `checklist.sh`'s new RT1/RT2 have not run yet (the checklist drives the app).
+  `checklist.sh` then passed 80/80 with RT1/RT2 on 2026-12-04, once RT2's first run had found a
+  recipe's two-part version (`1.0`) refused as a default (fixed in ff5305b).
 - Explicit defaults (maintainer, 2026-11-19: "I want yard to be explicit on what it runs"): a
   runtime's default is an exact version written in `yard.toml` (`default_php = "8.4"`,
   `default_node = "22.23.5"`, `[runtimes.composer] default = "2.11.2"`), filled in by yardd at the
@@ -300,7 +301,10 @@ from M6, `Yard.app` (Rust, GPUI) are pure JSON-RPC clients of the daemon.
   that `e2e-share.sh` never opened the sign-in page outside a terminal. With those fixed it passed
   on the Mac mini on 2026-12-04 against yardd built from 428db4f and the fixes, the maintainer
   signing the device in. `checklist-installs.sh` then passed 16/16 with SH1/SH2 against b763e04.
-  The check from a phone has not run yet.
+  The check from a phone has not run yet. 0.1.12 shipped plans 2 and 3 and `yard share` on
+  2026-12-04 after a native security review of v0.1.11..HEAD (its findings fixed: login-link
+  redaction, the port 80 redirect, control characters in a share's error, RUSTSEC-2026-0592 in the
+  app's `url`); the Mac mini runs it from `/Applications/Yard.app`, its LaunchAgent included.
 - PHP trusts Yard's CA (maintainer, 2026-11-17, from a cURL error 60 found moving the main Mac's
   Herd sites): reconcile writes `php/<v>/ca-bundle.pem` (brew's `ca-certificates` and
   `yard-ca.pem`) once a CA exists, and Yard's `php.ini` names it as `openssl.cafile` and
