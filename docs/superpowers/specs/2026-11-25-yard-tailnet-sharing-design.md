@@ -374,5 +374,5 @@ Built on main from `docs/superpowers/plans/2026-12-03-yard-share.md`, with proto
 - **`e2e-share.sh` passed** on the Mac mini on 2026-12-04 (its fifth run), after the script
   learned to open the sign-in link itself when `yard share` runs outside a terminal (it opens the
   browser only in one, so the runs from an agent's shell never showed the page).
-- **Not yet run:** `checklist-installs.sh`'s SH1/SH2, the release bundle check, and the visit from
-  a phone.
+- **`checklist-installs.sh` passed** 16/16 on 2026-12-04 against b763e04, SH1 and SH2 included.
+- **Not yet run:** the release bundle check and the visit from a phone.

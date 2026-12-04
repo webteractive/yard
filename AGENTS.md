@@ -256,8 +256,9 @@ from M6, `Yard.app` (Rust, GPUI) are pure JSON-RPC clients of the daemon.
   installed (no `[source]` needed); a sealed install keeps its execute bits; each recipe's shims are
   linked into `bin/` and recorded in `state/shims.json`; `yard-shim` runs any command a user recipe
   owns; `yard runtimes check <file>`; doctor's `runtime:<key>`; and Yard.app's All runtimes screen.
-  The spec's §23 lists what the build decided. `scripts/e2e-runtimes.sh` and `checklist.sh`'s new
-  RT1/RT2 have not run yet (the script downloads; the checklist drives the app).
+  The spec's §23 lists what the build decided. `scripts/e2e-runtimes.sh` passed on the Mac mini on
+  2026-12-04 on its first run against yardd built from b763e04 (maintainer approved the run);
+  `checklist.sh`'s new RT1/RT2 have not run yet (the checklist drives the app).
 - Explicit defaults (maintainer, 2026-11-19: "I want yard to be explicit on what it runs"): a
   runtime's default is an exact version written in `yard.toml` (`default_php = "8.4"`,
   `default_node = "22.23.5"`, `[runtimes.composer] default = "2.11.2"`), filled in by yardd at the
@@ -298,8 +299,8 @@ from M6, `Yard.app` (Rust, GPUI) are pure JSON-RPC clients of the daemon.
   dev rebuild), records a share's status before saving it, and gives each Keychain call 10 s; and
   that `e2e-share.sh` never opened the sign-in page outside a terminal. With those fixed it passed
   on the Mac mini on 2026-12-04 against yardd built from 428db4f and the fixes, the maintainer
-  signing the device in. `checklist-installs.sh`'s SH1/SH2 and the check from a phone have not
-  run yet.
+  signing the device in. `checklist-installs.sh` then passed 16/16 with SH1/SH2 against b763e04.
+  The check from a phone has not run yet.
 - PHP trusts Yard's CA (maintainer, 2026-11-17, from a cURL error 60 found moving the main Mac's
   Herd sites): reconcile writes `php/<v>/ca-bundle.pem` (brew's `ca-certificates` and
   `yard-ca.pem`) once a CA exists, and Yard's `php.ini` names it as `openssl.cafile` and
