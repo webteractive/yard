@@ -1457,7 +1457,7 @@ dependencies = [
 
 [[package]]
 name = "yard-cli"
-version = "0.1.11"
+version = "0.1.12"
 dependencies = [
  "assert_cmd",
  "clap",
@@ -1477,7 +1477,7 @@ dependencies = [
 
 [[package]]
 name = "yard-client"
-version = "0.1.11"
+version = "0.1.12"
 dependencies = [
  "serde",
  "serde_json",
@@ -1487,7 +1487,7 @@ dependencies = [
 
 [[package]]
 name = "yard-core"
-version = "0.1.11"
+version = "0.1.12"
 dependencies = [
  "insta",
  "libc",
@@ -1504,7 +1504,7 @@ dependencies = [
 
 [[package]]
 name = "yard-daemon"
-version = "0.1.11"
+version = "0.1.12"
 dependencies = [
  "base64",
  "libc",
@@ -1530,7 +1530,7 @@ dependencies = [
 
 [[package]]
 name = "yard-helper"
-version = "0.1.11"
+version = "0.1.12"
 dependencies = [
  "libc",
  "serde",
@@ -1544,7 +1544,7 @@ dependencies = [
 
 [[package]]
 name = "yard-proto"
-version = "0.1.11"
+version = "0.1.12"
 dependencies = [
  "serde",
  "serde_json",
@@ -1552,7 +1552,7 @@ dependencies = [
 
 [[package]]
 name = "yard-shim"
-version = "0.1.11"
+version = "0.1.12"
 dependencies = [
  "tempfile",
  "yard-core",
@@ -1561,7 +1561,7 @@ dependencies = [
 
 [[package]]
 name = "yard-tailnet"
-version = "0.1.11"
+version = "0.1.12"
 dependencies = [
  "base64",
  "libc",
