@@ -292,8 +292,14 @@ from M6, `Yard.app` (Rust, GPUI) are pure JSON-RPC clients of the daemon.
   (approved 2026-12-03) and planned in `docs/superpowers/plans/2026-12-03-yard-share.md`
   (approved 2026-12-03, run natively, its final review native too). Built on main on 2026-12-03
   with protocol 2.18 (`tailscale.com` v1.106.3, Go 1.27.4+); the spec's §13 lists what the build
-  decided. `scripts/e2e-share.sh`, `checklist-installs.sh`'s SH1/SH2 and the check from a phone
-  have not run yet (the script makes a device on the maintainer's tailnet).
+  decided. The first real runs (maintainer approved) found yardd could not save a device's node
+  state through `security -i` (it has no `quit` and takes lines of about 4 KB), so yardd now uses
+  the Keychain API (`security-framework`, the maintainer's choice, prompting once per site after a
+  dev rebuild), records a share's status before saving it, and gives each Keychain call 10 s; and
+  that `e2e-share.sh` never opened the sign-in page outside a terminal. With those fixed it passed
+  on the Mac mini on 2026-12-04 against yardd built from 428db4f and the fixes, the maintainer
+  signing the device in. `checklist-installs.sh`'s SH1/SH2 and the check from a phone have not
+  run yet.
 - PHP trusts Yard's CA (maintainer, 2026-11-17, from a cURL error 60 found moving the main Mac's
   Herd sites): reconcile writes `php/<v>/ca-bundle.pem` (brew's `ca-certificates` and
   `yard-ca.pem`) once a CA exists, and Yard's `php.ini` names it as `openssl.cafile` and
@@ -580,7 +586,8 @@ none). On a Mac without one, follow "Setting up a Mac" above and write down what
   curl, verified by Yard's `php/8.4/ca-bundle.pem`) and checks doctor's `php-ca`, so it needs no
   keychain trust; ask the maintainer first. Tests
   never run the real `security` or touch a keychain: `DaemonOptions.security`, the
-  fixture's fake `security` and the CLI's `YARD_SECURITY` stand in for it.
+  fixture's fake `security` and the CLI's `YARD_SECURITY` stand in for it (with the system's
+  `security`, yardd keeps a share's node state through the Keychain API instead).
 - `scripts/e2e-m4a.sh` — real-machine M4a check after `e2e-m1.sh`: a scratch project's
   `.yard` picks PHP 7.1, then 8.4 after an edit, then the first supported PHP that is not
   installed serves the setup page, and `yard isolate` is refused. It needs php@7.1 (from
@@ -720,7 +727,7 @@ none). On a Mac without one, follow "Setting up a Mac" above and write down what
 - `scripts/e2e-share.sh` — real-machine `yard share` check after `e2e-m1.sh` (sharing spec §10):
   links a scratch PHP site under `$TMPDIR` whose page prints `HTTPS`, `REMOTE_ADDR` and
   `HTTP_HOST`, runs `yard share` on it (the maintainer signs the new device in to his tailnet in the
-  browser it opens), curls the `https://….ts.net/` URL from this Mac and checks `HTTPS=on`, a
+  browser it opens; outside a terminal the script opens the sign-in link itself), curls the `https://….ts.net/` URL from this Mac and checks `HTTPS=on`, a
   `100.`/`fd7a:` visitor and the device's host, and that port 80 answers a 308 to https; checks
   `lsof -nP -iTCP -sTCP:LISTEN` gained no listener outside loopback and `dig @1.1.1.1` has no answer
   for the name; then `yard unshare` and checks `security find-generic-password -s

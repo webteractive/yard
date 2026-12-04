@@ -134,7 +134,9 @@ up what they add:
   the Keychain item and `~/.yard/tailnet/<site>` are gone. It needs yardd built from this checkout,
   this Mac on the tailnet through the Tailscale app, MagicDNS and HTTPS certificates on in the
   admin console, and the network; it refuses to start while any site is shared. A visit from a
-  phone is the maintainer's own step.
+  phone is the maintainer's own step. A yardd you rebuilt is a new program to the Keychain: its
+  first read or write of a share's item opens a macOS dialog asking for your login password
+  (answer it, then Always Allow), and until then `yard share` prints a note that it is waiting.
 
 The scripts that add or use instances check that the listeners on 3306, 5432 and 6379 (DBngin,
 Postgres.app) come out unchanged, leaving out a port Yard's own instance holds: it sleeps and wakes

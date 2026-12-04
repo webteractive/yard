@@ -142,7 +142,7 @@ Herd overwriting user config is one of the pain points Yard exists to fix. Keep 
   key expiry, state; never the sign-in link) is Yard's state, written 0600 by yardd's monitor and
   read by the CLI's doctor. `tailnet/<site>/` (0700) is tsnet's own directory (its certificate);
   `shares.remove` deletes it unless `keep_device`. The node key is never a file: it is the login
-  keychain's item `dev.more.yard.tailnet`/`<site>`, written only by yardd through `security -i`.
+  keychain's item `dev.more.yard.tailnet`/`<site>`, written only by yardd through the Keychain API.
 - A tunnel's `tunnels/<site>.yml` (M5) is generated (it names `sites.toml`, and `overrides_for`
   maps it there); `tunnels/` is a managed directory, so an ended tunnel's yml is removed. Its
   `nginx/tunnel-overrides/<site>.conf`, included only in that site's tunnel listener, is user-owned

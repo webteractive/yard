@@ -106,7 +106,7 @@ impl DaemonOptions {
             port_scan_interval: Duration::from_secs(30),
             // Installed next to yardd.
             shim: std::env::current_exe().ok().and_then(|exe| Some(exe.parent()?.join("yard-shim"))),
-            security: PathBuf::from("/usr/bin/security"),
+            security: PathBuf::from(crate::share::keychain::SYSTEM_SECURITY),
             tailnet: std::env::current_exe().ok().and_then(|exe| Some(exe.parent()?.join("yard-tailnet"))),
             usual_ports: None,
             app_dirs: app_dirs(),
@@ -149,7 +149,8 @@ pub struct Context {
     pub tunnel_ready_wait: Duration,
     /// What running shares said; the monitor keeps it.
     pub shares: Arc<crate::share::Runtime>,
-    /// Where each share's node state is kept: the login keychain through `security`.
+    /// Where each share's node state is kept: the login keychain through its API, or a fake
+    /// `security` in tests.
     pub node_store: Arc<dyn crate::share::keychain::NodeStore>,
     /// `DaemonOptions.tailnet`.
     pub tailnet: Option<PathBuf>,
@@ -229,7 +230,7 @@ pub async fn run(opts: DaemonOptions, shutdown: impl Future<Output = ()>) -> Res
         tunnels,
         tunnel_ready_wait: opts.tunnel_ready_wait,
         shares: Arc::new(crate::share::Runtime::default()),
-        node_store: Arc::new(crate::share::keychain::Keychain { security: opts.security.clone() }),
+        node_store: crate::share::keychain::node_store(&opts.security),
         tailnet: opts.tailnet.clone(),
         db_wake_wait: opts.db_wake_wait,
         recipe_options: opts.recipe_options(),

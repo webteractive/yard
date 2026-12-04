@@ -97,8 +97,10 @@ triggers:
   its state, otherwise it runs as `<device>.tailnet.example`; `start-fails` exits at start and
   `logout-fails` refuses a logout. The fake `security` keeps generic passwords in
   `keychain.json` beside it and takes `add-generic-password` only through `-i` on stdin, so a
-  share's node state in an argument fails a test; `fake-keychain-locked` makes such a write do
-  nothing and still exit 0, as a locked keychain does.
+  share's node state in an argument fails a test, and exits 1 on any other word there (`quit`
+  included), as the real one does; `fake-keychain-locked` makes such a write do nothing and still
+  exit 0, as a locked keychain does. yardd uses that fake only because its `security` is not
+  `/usr/bin/security`: with the system's it calls the Keychain API, which no test reaches.
 - Recipe engines in tests (recipes plan): `Fixture::add_recipe(key, text)` writes
   `engines/<key>.toml`, and `Fixture::add_fake_formula(formula)` makes a keg whose
   `bin/fake-service` is the fake as any recipe program: it listens on every `127.0.0.1:<port>`,

@@ -30,6 +30,8 @@ const MAX_ANSWER: u64 = 256 * 1024;
 pub struct Answer {
     pub status: NodeStatus,
     pub inited: bool,
+    /// Why the node state it reported was not saved; the status stands either way.
+    pub save_error: Option<String>,
 }
 
 fn ask(conn: &mut BufReader<UnixStream>, req: &Request, timeout: Duration) -> Result<Reply, String> {
@@ -57,7 +59,9 @@ fn ok(reply: Reply) -> Result<(), String> {
 
 /// One exchange with `site`'s `yard-tailnet`: `init` first when `init` (the node state the
 /// Keychain holds, or none), then `status`; node state it reports is saved to `store` and
-/// only then acknowledged with `saved`. Blocks.
+/// only then acknowledged with `saved`. A save that fails (a locked Keychain, or a dialog nobody
+/// has answered yet) is `save_error` beside the status, so it never hides a sign-in link; the
+/// state is offered again on the next exchange. Blocks.
 pub fn exchange(paths: &Paths, store: &dyn NodeStore, site: &str, init: bool) -> Result<Answer, String> {
     let stream = UnixStream::connect(paths.share_socket(site))
         .map_err(|e| format!("yard-tailnet does not answer: {e}"))?;
@@ -73,15 +77,18 @@ pub fn exchange(paths: &Paths, store: &dyn NodeStore, site: &str, init: bool) ->
     let Reply::Status(mut status) = ask(&mut conn, &Request::Status, ASK_TIMEOUT)? else {
         return Err("yard-tailnet did not report its status".into());
     };
+    status.login_url = status.login_url.filter(|u| valid_login_url(u));
+    let mut save_error = None;
     if let Some(persist) = status.persist.take() {
         let blob = base64::engine::general_purpose::STANDARD
             .decode(&persist.state)
             .map_err(|_| "yard-tailnet's node state is not base64".to_string())?;
-        store.write(site, &blob).map_err(|e| crate::describe(&e))?;
-        ok(ask(&mut conn, &Request::Saved { seq: persist.seq }, ASK_TIMEOUT)?)?;
+        match store.write(site, &blob) {
+            Ok(()) => ok(ask(&mut conn, &Request::Saved { seq: persist.seq }, ASK_TIMEOUT)?)?,
+            Err(e) => save_error = Some(crate::describe(&e)),
+        }
     }
-    status.login_url = status.login_url.filter(|u| valid_login_url(u));
-    Ok(Answer { status, inited: init })
+    Ok(Answer { status, inited: init, save_error })
 }
 
 /// How long a sign-out may take: the binding gives tsnet's logout 10 s.
@@ -175,11 +182,11 @@ pub async fn pass(ctx: &Arc<Context>, init: bool) -> Vec<ShareInfo> {
     let mut inited = ctx.shares.inited.lock().unwrap_or_else(PoisonError::into_inner);
     for (site, pid, answer) in answers {
         match answer {
-            Ok(Answer { status, inited: sent }) => {
+            Ok(Answer { status, inited: sent, save_error }) => {
                 if sent {
                     inited.insert(site.clone(), pid);
                 }
-                live.insert(site, Live { status: Some(status), error: None });
+                live.insert(site, Live { status: Some(status), error: save_error });
             }
             Err(e) => live.entry(site).or_default().error = Some(e),
         }

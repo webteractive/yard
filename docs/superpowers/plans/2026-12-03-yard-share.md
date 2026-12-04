@@ -26,6 +26,8 @@ patterns.
   WireGuard UDP port. Funnel is never called.
 - The node state blob never appears in a plain file, a process's arguments or a log.
   `security` gets it on stdin (`security -i`), never in argv.
+  (Since 2026-12-03 yardd uses the Keychain API instead, and `security -i` only for a fake
+  `security`: spec §6.)
 - The login URL is never logged, never written to `state/shares.json`, never put in a job line;
   it travels only in `ShareInfo.login_url` over yardd's socket, and only when it is
   `https://login.tailscale.com/…`.

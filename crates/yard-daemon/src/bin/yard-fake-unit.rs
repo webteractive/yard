@@ -1317,8 +1317,13 @@ fn security(argv0: &Path, args: &[String]) -> ExitCode {
                         items.insert(format!("{s}/{a}"), w.to_string());
                         keychain_save(dir, &items);
                     }
-                    Some("add-generic-password" | "quit") | None => {}
-                    _ => return fail(format!("security -i {line:?} is not faked")),
+                    Some("add-generic-password") | None => {}
+                    // The real security -i has no quit (it ends at end of input) and exits 1
+                    // on a word it does not know.
+                    Some(word) => {
+                        eprintln!("security: unknown command \"{word}\"");
+                        return ExitCode::from(1);
+                    }
                 }
             }
             ExitCode::SUCCESS

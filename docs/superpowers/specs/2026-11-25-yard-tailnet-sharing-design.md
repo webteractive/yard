@@ -209,13 +209,21 @@ phone ──WireGuard──▶ yard-tailnet (share-blog unit)             this M
 - **Port 80 on the device** answers every request with a redirect to the https URL
   **(builder's call)**.
 - **Node state lives in the login Keychain,** one item per site (service
-  `dev.more.yard.tailnet`, account the site name). Only yardd touches it, through
-  `/usr/bin/security` and the injected store `DaemonOptions.security` already is for the CA:
-  yardd passes the blob to `yard-tailnet` over its control socket at start and writes back each
-  persist callback `yard-tailnet` reports. So any process of this user can read the item without
-  a prompt (as with `security`'s other items), which meets the threat in §2 (VMs, other
-  accounts), and ad hoc rebuilds raise no Keychain prompts **(Claude's call)**. Tests never
-  touch a Keychain.
+  `dev.more.yard.tailnet`, account the site name). Only yardd touches it, through the Keychain
+  API (Security.framework, the `security-framework` crate): yardd passes the blob to
+  `yard-tailnet` over its control socket at start and writes back each persist callback
+  `yard-tailnet` reports. The item trusts yardd's code signature, so another process of this user
+  reading it gets a prompt, a signed release keeps access across updates, and an ad hoc dev build
+  asks once per site after each rebuild (the read waits for the answer). Tests never touch a
+  Keychain: a `DaemonOptions.security` other than `/usr/bin/security` (the tests' fake, or
+  `YARD_SECURITY`) is run as a program instead. Until 2026-12-03 yardd wrote the item through
+  `/usr/bin/security -i`; the first real run found that tool has no `quit` and reads lines of
+  about 4 KB, less than a signed-in node's encoded state, so the maintainer chose the API, prompts
+  on dev builds included **(maintainer, 2026-12-03)**. Each Keychain call runs on its own thread
+  and yardd waits 10 s for it; one still out (a dialog nobody answered) is left running, not asked
+  twice, and the share's `last_error` says yardd waits for Keychain access until it returns. The
+  monitor records a share's status before it saves the node state, so a save that fails or waits
+  never hides the sign-in link, and `yard share` prints such an error once as a note.
 - **Hardening the Go side must keep:**
   - build tags `ts_omit_peerapiserver` (otherwise tsnet opens a listener on every interface) and
     `ts_omit_logtail`, and `TS_NO_LOGS_NO_SUPPORT=1` in the process environment, so nothing
@@ -301,7 +309,7 @@ device name asked for is info, naming the real one. A missing `yard-tailnet` bin
   stored whole as `device` until `yard unshare`. `--name` warns once that its prefix will be
   public. A hand-edited `device` is used as written, hash or not.
 - **Certificate files on disk** in `~/.yard/tailnet/<site>/` (0700); the node key in the
-  Keychain, touched only by yardd through `security`.
+  Keychain, touched only by yardd through the Keychain API (§6).
 - **An unreachable Tailscale does not block `yard unshare`**; it says the device is left behind.
 - **The tunnels spec is left as it was,** apart from a note in its §7.1 that private sharing
   is `yard share`, here. The Tailscale Funnel provider it plans is public, so it stays a possible
@@ -337,9 +345,10 @@ Built on main from `docs/superpowers/plans/2026-12-03-yard-share.md`, with proto
   any case or scheme, and any control server's `/a/` link, before tsnet's lines reach the unit's log.
 - **Port 80 redirects only to the device's own name;** until the device has a valid DNS name a
   visitor on 80 is closed without an answer, so an empty name cannot make an open redirect.
-- **The node state store** is one in-memory map serialized to a blob; a write to the Keychain goes
-  through `security -i` on stdin and is read back, since `security -i` exits 0 when the command
-  inside it failed. Only a site name can name an item.
+- **The node state store** is one in-memory map serialized to a blob, kept as the item's raw bytes
+  through the Keychain API (§6). Only a site name can name an item. A fake `security` (tests,
+  `YARD_SECURITY`) gets the blob in base64 through `security -i` on stdin, ended by end of input,
+  and it is read back.
 - **yardd and orphans:** a killed yardd's `yard-tailnet` is asked for node state it never saved
   before it is stopped, and a stopping yardd makes one last save pass, so a restart does not cost
   a device its sign-in. One lock covers each monitor pass and `shares.remove`, so a pass cannot
@@ -355,5 +364,15 @@ Built on main from `docs/superpowers/plans/2026-12-03-yard-share.md`, with proto
 - **Fakes for scratch roots:** yardd reads `YARD_TAILNET` and `YARD_SECURITY`, so
   `checklist-installs.sh`'s scratch yardd runs the fake `yard-tailnet` and `security`; without them
   a share there would make a real tailnet device and write the login keychain.
-- **Not yet run:** `scripts/e2e-share.sh` (it makes a device on the maintainer's tailnet),
-  `checklist-installs.sh`'s SH1/SH2, the release bundle check, and the visit from a phone.
+- **The first `e2e-share.sh` run (2026-12-03)** failed before sign-in: `security -i` has no
+  `quit`, which the fake accepted, so no node state was saved and the share stayed starting. The
+  fake now refuses an unknown word as the real tool does, and yardd moved to the Keychain API
+  (§6). The second run saw the sign-in link reach tsnet at once but `yard shares` only after ten
+  minutes, with no error recorded; a probe then showed a rebuilt program's Keychain call waiting on
+  a password dialog. The monitor now records the status before saving and gives each Keychain call
+  10 s (§6), so such a wait shows as a note instead of hiding the link.
+- **`e2e-share.sh` passed** on the Mac mini on 2026-12-04 (its fifth run), after the script
+  learned to open the sign-in link itself when `yard share` runs outside a terminal (it opens the
+  browser only in one, so the runs from an agent's shell never showed the page).
+- **Not yet run:** `checklist-installs.sh`'s SH1/SH2, the release bundle check, and the visit from
+  a phone.

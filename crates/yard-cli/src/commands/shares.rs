@@ -67,6 +67,7 @@ pub async fn share(ctx: &Ctx, site: Option<String>, name: Option<String>) -> Out
 async fn follow(ctx: &Ctx, client: &mut Client, mut info: ShareInfo, proxied: bool) -> Outcome {
     let deadline = Instant::now() + SIGN_IN_WAIT;
     let mut said: Option<(ShareState, Option<String>)> = None;
+    let mut noted: Option<String> = None;
     let mut interrupt = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt())
         .map_err(|e| YardError::internal(format!("cannot listen for Ctrl-C: {e}")))?;
     loop {
@@ -105,6 +106,13 @@ async fn follow(ctx: &Ctx, client: &mut Client, mut info: ShareInfo, proxied: bo
                 }
             }
             said = Some(now);
+        }
+        // A problem that does not stop the share (yardd waiting on a Keychain dialog, say), once.
+        if info.last_error.is_some() && info.last_error != noted {
+            if let Some(e) = &info.last_error {
+                eprintln!("note: {e}");
+            }
+            noted = info.last_error.clone();
         }
         if Instant::now() >= deadline {
             println!("Still waiting for {}. yard shares shows the sign-in link again.", info.device);

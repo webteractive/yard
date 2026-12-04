@@ -241,8 +241,14 @@ pub async fn stop_orphans(
             let (paths, store, site) = (paths.clone(), store.clone(), site.to_string());
             let saved =
                 tokio::task::spawn_blocking(move || monitor::exchange(&paths, &*store, &site, false)).await;
-            if let Ok(Err(e)) = saved {
-                tracing::debug!("{name}: asking the orphan for its state: {e}");
+            match saved {
+                Ok(Err(e)) => tracing::debug!("{name}: asking the orphan for its state: {e}"),
+                Ok(Ok(answer)) => {
+                    if let Some(e) = answer.save_error {
+                        tracing::warn!("{name}: the orphan's node state was not saved: {e}");
+                    }
+                }
+                Err(_) => {}
             }
         }
         if let Some(pid) = crate::orphans::stop(&file, program, ORPHAN_GRACE, libc::SIGTERM).await {

@@ -122,6 +122,20 @@ async fn needs_login_then_running() {
 }
 
 #[tokio::test]
+async fn a_failed_save_still_shows_the_sign_in_link() {
+    // The status is recorded before the node state is saved: a Keychain that will not take the
+    // state (here locked; for real, a dialog nobody answers) must not hide the link.
+    let (d, fake) = share_daemon("").await;
+    std::fs::write(fake.join("login-needed"), "https://login.tailscale.com/a/1f2e").unwrap();
+    std::fs::write(d.fx.security.parent().unwrap().join("fake-keychain-locked"), "").unwrap();
+    let d = d.start().await;
+    let waiting = share_where(&d, |s| s["state"] == "needs_login" && !s["last_error"].is_null()).await;
+    assert_eq!(waiting["login_url"], "https://login.tailscale.com/a/1f2e");
+    assert!(waiting["last_error"].as_str().unwrap().contains("Keychain"), "{waiting}");
+    d.shutdown().await.unwrap();
+}
+
+#[tokio::test]
 async fn a_login_url_off_tailscale_is_dropped() {
     let (d, fake) = share_daemon("").await;
     std::fs::write(fake.join("login-needed"), "https://evil.example/a/1f2e").unwrap();

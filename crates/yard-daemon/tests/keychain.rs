@@ -1,15 +1,16 @@
-//! The share node store over a fake `security` (sharing spec §6). Tests never touch a Keychain.
+//! The share node store over a fake `security` (sharing spec §6): the store yardd uses for a
+//! `security` other than the system's. Tests never touch a Keychain.
 
 mod support;
 
 use std::os::unix::fs::symlink;
-use yard_daemon::share::keychain::{Keychain, NodeStore};
+use yard_daemon::share::keychain::{NodeStore, SecurityTool};
 
-fn keychain() -> (tempfile::TempDir, Keychain) {
+fn keychain() -> (tempfile::TempDir, SecurityTool) {
     let dir = tempfile::tempdir().unwrap();
     let security = dir.path().join("security");
     symlink(support::FAKE, &security).unwrap();
-    (dir, Keychain { security })
+    (dir, SecurityTool { security })
 }
 
 #[test]

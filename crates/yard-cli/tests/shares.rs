@@ -90,6 +90,30 @@ fn share_prints_the_sign_in_link_and_waits() {
 }
 
 #[test]
+fn share_says_once_when_the_keychain_waits() {
+    let mut waiting = share("needs_login");
+    waiting["last_error"] = json!("INTERNAL: waiting for Keychain access: answer the macOS dialog");
+    let d = MockDaemon::start_sequenced(&[
+        ("sites.list", vec![Ok(sites("/tmp/blog"))]),
+        (
+            "shares.list",
+            vec![
+                Ok(json!([])),
+                Ok(json!([waiting.clone()])),
+                Ok(json!([waiting])),
+                Ok(json!([share("running")])),
+            ],
+        ),
+        ("shares.add", vec![Ok(share("needs_login"))]),
+    ]);
+    let out = d.yard().args(["share", "blog"]).output().unwrap();
+    assert!(out.status.success(), "{}", stderr(&out));
+    let err = stderr(&out);
+    assert_eq!(err.matches("waiting for Keychain access").count(), 1, "said once: {err}");
+    assert!(stdout(&out).contains("Shared blog"), "{}", stdout(&out));
+}
+
+#[test]
 fn share_with_name_warns_once_that_it_is_public() {
     let d = MockDaemon::start_sequenced(&[
         ("sites.list", vec![Ok(sites("/tmp/blog"))]),

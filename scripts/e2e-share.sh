@@ -2,7 +2,8 @@
 # yard share end-to-end check on a real Mac (sharing spec §10), after e2e-m1.sh passes.
 #
 # Shares a scratch PHP site on the tailnet as its own device, waits for the maintainer to sign it
-# in (yard share prints the link and opens it), then curls its https URL from this Mac and checks
+# in (yard share prints the link and opens it in a terminal; elsewhere the script opens it),
+# then curls its https URL from this Mac and checks
 # what PHP was told: HTTPS on, a tailnet visitor address and the device's ts.net host. It checks
 # that no new TCP listener appeared outside loopback and that public DNS does not resolve the
 # name, then unshares and checks the Keychain item and the state directory are gone. A visit from
@@ -89,7 +90,21 @@ pass "linked $site"
 
 # 3. Share it. yard share prints the sign-in link, opens it, and waits until the device runs.
 echo "---- sign the device in when your browser opens (yard share waits up to 10 minutes) ----"
-"$yard" share "$site" || fail "yard share $site failed"
+# yard share opens the link only in a terminal; run otherwise (an agent's shell, a pipe), the
+# script opens it once itself, as soon as yardd has it, and never prints it.
+"$yard" share "$site" &
+share_pid=$!
+opened=""
+while kill -0 "$share_pid" 2>/dev/null; do
+  if [[ -z $opened && ! -t 1 ]]; then
+    link="$("$yard" shares --json 2>/dev/null | jq -r --arg s "$site" '.[] | select(.site == $s) | .login_url // empty')"
+    if [[ $link == https://login.tailscale.com/* ]]; then
+      /usr/bin/open "$link" && opened=1 && echo "---- opened the sign-in page in your browser ----"
+    fi
+  fi
+  sleep 1
+done
+wait "$share_pid" || fail "yard share $site failed"
 info="$("$yard" shares --json | jq -c --arg s "$site" '.[] | select(.site == $s)')"
 [[ $(jq -r '.state' <<<"$info") == running ]] || fail "the share is not running: $info"
 url="$(jq -r '.url' <<<"$info")"
