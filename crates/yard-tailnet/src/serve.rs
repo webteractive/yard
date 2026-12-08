@@ -269,9 +269,11 @@ async fn listen_when_running(node: Arc<dyn TailnetNode>, shared: Arc<Mutex<Share
 fn accept_loop(listener: Box<dyn Accept>, port: u16, shared: Arc<Mutex<Shared>>, config: Arc<Config>) {
     let runtime = tokio::runtime::Handle::current();
     std::thread::spawn(move || {
+        let mut failures = AcceptFailures::default();
         loop {
             match listener.accept() {
                 Ok((fd, visitor)) => {
+                    failures.succeeded();
                     let (shared, config) = (shared.clone(), config.clone());
                     runtime.spawn(async move {
                         let Ok(stream) = visitor_stream(fd) else { return };
@@ -284,12 +286,41 @@ fn accept_loop(listener: Box<dyn Accept>, port: u16, shared: Arc<Mutex<Shared>>,
                     });
                 }
                 Err(e) => {
-                    eprintln!("yard-tailnet: accepting on {port} failed: {e}");
-                    std::thread::sleep(Duration::from_millis(200));
+                    let (log, wait) = failures.failed(&e);
+                    if log {
+                        eprintln!("yard-tailnet: accepting on {port} failed: {e}");
+                    }
+                    std::thread::sleep(wait);
                 }
             }
         }
     });
+}
+
+/// A run of failed accepts: a listener closed as the process ends fails every accept at once,
+/// so each new reason is logged once and the wait doubles from 200 ms to 5 s, until a visitor
+/// is accepted again.
+#[derive(Default)]
+struct AcceptFailures {
+    last: Option<String>,
+    wait: Duration,
+}
+
+impl AcceptFailures {
+    const FIRST: Duration = Duration::from_millis(200);
+    const MOST: Duration = Duration::from_secs(5);
+
+    /// Whether to log `reason`, and how long to wait before the next accept.
+    fn failed(&mut self, reason: &str) -> (bool, Duration) {
+        let log = self.last.as_deref() != Some(reason);
+        self.last = Some(reason.to_string());
+        self.wait = if self.wait.is_zero() { Self::FIRST } else { (self.wait * 2).min(Self::MOST) };
+        (log, self.wait)
+    }
+
+    fn succeeded(&mut self) {
+        *self = Self::default();
+    }
 }
 
 fn visitor_stream(fd: OwnedFd) -> std::io::Result<UnixStream> {
@@ -366,6 +397,22 @@ mod tests {
         assert_eq!(node_state(&raw("NoState", "")), NodeState::Starting);
         assert!(matches!(node_state(&raw("Stopped", "")), NodeState::Failed { .. }));
         assert!(matches!(node_state(&raw("InUseOtherUser", "")), NodeState::Failed { .. }));
+    }
+
+    #[test]
+    fn a_failing_accept_is_logged_once_and_backs_off() {
+        // A closed listener fails every accept at once; its thread must neither log each one
+        // nor spin.
+        let mut f = AcceptFailures::default();
+        assert_eq!(f.failed("listener closed"), (true, Duration::from_millis(200)));
+        assert_eq!(f.failed("listener closed"), (false, Duration::from_millis(400)));
+        for _ in 0..10 {
+            f.failed("listener closed");
+        }
+        assert_eq!(f.failed("listener closed"), (false, Duration::from_secs(5)));
+        assert_eq!(f.failed("another reason"), (true, Duration::from_secs(5)));
+        f.succeeded();
+        assert_eq!(f.failed("listener closed"), (true, Duration::from_millis(200)));
     }
 
     #[derive(Default)]

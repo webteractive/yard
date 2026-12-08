@@ -101,7 +101,7 @@ pub async fn remove(ctx: &Context, p: ShareRemoveParams) -> Result<JobStarted, Y
     let (reconciler, paths, runtime, store) =
         (ctx.reconciler.clone(), ctx.paths.clone(), ctx.shares.clone(), ctx.node_store.clone());
     Ok(ctx.jobs.start("share-remove", move |job: JobCtx| async move {
-        let _busy = runtime.busy.lock().await;
+        let _busy = runtime.busy.write().await;
         if p.keep_device {
             job.line(format!("Stopping {site}'s share; {device} stays signed in on your tailnet…"));
             // Node state reported since the monitor's last pass is kept with the device.

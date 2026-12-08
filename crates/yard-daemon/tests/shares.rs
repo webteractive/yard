@@ -294,6 +294,35 @@ async fn share_and_tunnel_live_side_by_side() {
 }
 
 #[tokio::test]
+async fn a_slow_share_does_not_hold_up_another() {
+    // blog's device takes 6 s to start; shop's, asked after it, must not wait for it.
+    const SHOP: &str = "brave-otter-p3x8z1";
+    let (d, fake) = share_daemon("").await;
+    d.project("shop");
+    let text = std::fs::read_to_string(d.fx.paths.sites_toml()).unwrap();
+    std::fs::write(d.fx.paths.sites_toml(), format!("{text}\n[sites.shop.share]\ndevice = \"{SHOP}\"\n"))
+        .unwrap();
+    std::fs::write(fake.join(format!("init-delay-{DEVICE}")), "6000").unwrap();
+    let d = d.start().await;
+    let started = Instant::now();
+    let mut c = d.client().await;
+    let state = |list: &Value, site: &str| {
+        list.as_array().unwrap().iter().find(|s| s["site"] == site).map(|s| s["state"].clone())
+    };
+    loop {
+        let list = c.call("shares.list", Value::Null).await.unwrap();
+        if state(&list, "shop") == Some(json!("running")) {
+            assert_ne!(state(&list, "blog"), Some(json!("running")), "blog is still starting: {list}");
+            break;
+        }
+        assert!(started.elapsed() < Duration::from_secs(4), "shop waited for blog: {list}");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    share_where(&d, |s| s["state"] == "running").await;
+    d.shutdown().await.unwrap();
+}
+
+#[tokio::test]
 async fn a_stopped_share_runs_no_unit() {
     let (d, _) = share_daemon("stopped = true\n").await;
     let d = d.start().await;

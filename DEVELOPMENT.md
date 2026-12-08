@@ -162,6 +162,7 @@ publishes: it tags the release, uploads the app to GitHub Releases, updates the 
 `webteractive/homebrew-tap`, and installs the published release on the Mac it runs on.
 `--no-publish` stops before publishing, and `--adhoc` builds an ad hoc signed copy for a Mac
 without the certificate. A run that fails before it pushes takes back its tag, commit and version
-bump. `scripts/test-install.sh`, `test-scrub-check.sh` and `test-release-undo.sh` check the
-installer, the name scrub and that undo without building or publishing anything. AGENTS.md has
-the details.
+bump. The bundle carries `THIRD-PARTY-NOTICES.txt`, which `scripts/notices.sh` writes from the
+crates and Go modules the shipped programs link. `scripts/test-install.sh`, `test-scrub-check.sh`,
+`test-release-undo.sh` and `test-notices.sh` check the installer, the name scrub, that undo and
+the notices without building or publishing anything. AGENTS.md has the details.

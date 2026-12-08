@@ -12,7 +12,7 @@ use crate::supervisor::{Health, Reload, UnitSpec};
 use keychain::NodeStore;
 use std::collections::BTreeMap;
 use std::path::Path;
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 use yard_core::Paths;
 use yard_core::config::SitesConfig;
@@ -52,9 +52,10 @@ pub struct Runtime {
     pub live: Mutex<BTreeMap<String, Live>>,
     /// The unit pid each share's node was started in with `init`, so a process gets it once.
     pub inited: Mutex<BTreeMap<String, u32>>,
-    /// Held by each monitor pass and by `shares.remove`, so a pass that began before a share
-    /// was removed cannot save its node state after the Keychain item is deleted.
-    pub busy: tokio::sync::Mutex<()>,
+    /// Read by the monitor while it asks shares, and written by `shares.remove`, so a question
+    /// asked before a share was removed cannot save its node state after the Keychain item is
+    /// deleted.
+    pub busy: Arc<tokio::sync::RwLock<()>>,
 }
 
 impl Runtime {

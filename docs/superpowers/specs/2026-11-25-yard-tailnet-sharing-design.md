@@ -234,7 +234,9 @@ phone ──WireGuard──▶ yard-tailnet (share-blog unit)             this M
 - **Status.** `yard-tailnet` answers a control socket in `run/` (user-only) with its state:
   `starting`, `needs_login` with the login URL, `needs_approval`, `running` with the DNS name and
   key expiry, or `failed` with a reason. yardd keeps it in `state/shares.json` (without the
-  login URL) and publishes `ShareChanged`.
+  login URL) and publishes `ShareChanged`. yardd asks each share in a task of its own and
+  publishes each answer when it comes, so one share slow to answer (an `init` may take 15 s)
+  holds up no other; a share still being asked is not asked again.
 - **Turning it off.** `yard unshare` stops the unit and, unless `--keep-device`, logs the device
   out and deletes its Keychain item and its state directory, so no orphan device stays behind;
   whether a logged-out device leaves the admin console by itself must be checked, and if not,
@@ -249,7 +251,10 @@ phone ──WireGuard──▶ yard-tailnet (share-blog unit)             this M
   in the browser (the CLI runs `open`, as it does for other links); on `needs_approval` it says
   the device waits for approval in the admin console; on `running` it prints the URL. It waits
   up to 10 minutes for a sign-in, then leaves the share in `needs_login` and says how to finish
-  later (`yard shares` shows the link again) **(builder's call on the wait)**.
+  later (`yard shares` shows the link again) **(builder's call on the wait)**. On `failed` it
+  exits 1 with the reason and says the share keeps trying (`yard-tailnet` retries a failed
+  listen and the supervisor restarts a failed unit), that `yard shares` shows when it runs, and
+  that `yard unshare <site>` stops it.
 - The login URL travels only over yardd's socket to the local user. It is never logged and never
   written to `state/shares.json`.
 - Yard.app's Shares section shows a Sign in… button while a share needs login.
@@ -257,7 +262,8 @@ phone ──WireGuard──▶ yard-tailnet (share-blog unit)             this M
 ## 8. Doctor
 
 Per share (`share:<site>`): `needs_login` and `needs_approval` warn with what to do; a node key
-expiring within 14 days warns with how to renew (sign in again); a DNS name other than the
+expiring within 14 days warns with how to renew (sign in again), and one already past its expiry
+says it expired on that date; a DNS name other than the
 device name asked for is info, naming the real one. A missing `yard-tailnet` binary fails.
 
 ## 9. Build, supply chain, release
@@ -274,7 +280,10 @@ device name asked for is info, naming the real one. A missing `yard-tailnet` bin
   `govulncheck` belongs in the release check once installed (installing it needs the maintainer's
   approval). The Rust side's new crates, if any, go through `cargo deny`.
 - **Release:** `yard-tailnet` ships in `Contents/Helpers/` with the other helpers, signed and
-  notarized by `release.sh`. Apple Silicon only.
+  notarized by `release.sh`. Apple Silicon only. Tailscale's code is BSD-3-Clause, so the release
+  carries its notice: `scripts/notices.sh` writes `Contents/Resources/THIRD-PARTY-NOTICES.txt`
+  with the license text of every crate and Go module the shipped programs link, Go's standard
+  library included (added 2026-12-08, after 0.1.12 shipped without one).
 
 ## 10. Testing
 
@@ -351,8 +360,8 @@ Built on main from `docs/superpowers/plans/2026-12-03-yard-share.md`, with proto
   and it is read back.
 - **yardd and orphans:** a killed yardd's `yard-tailnet` is asked for node state it never saved
   before it is stopped, and a stopping yardd makes one last save pass, so a restart does not cost
-  a device its sign-in. One lock covers each monitor pass and `shares.remove`, so a pass cannot
-  write a removed share's key back.
+  a device its sign-in. `shares.remove` takes one lock for writing, and every question the
+  monitor asks holds it for reading, so no question can write a removed share's key back.
 - **The WireGuard port** is an `auto` entry probed as UDP on the wildcard addresses (what tsnet
   binds); a share's unit is health-checked through its control socket, as it opens no local TCP
   port.
@@ -375,4 +384,9 @@ Built on main from `docs/superpowers/plans/2026-12-03-yard-share.md`, with proto
   learned to open the sign-in link itself when `yard share` runs outside a terminal (it opens the
   browser only in one, so the runs from an agent's shell never showed the page).
 - **`checklist-installs.sh` passed** 16/16 on 2026-12-04 against b763e04, SH1 and SH2 included.
-- **Not yet run:** the release bundle check and the visit from a phone.
+- **The review's deferred minors were fixed on 2026-12-08:** the monitor asks shares
+  concurrently (§6), `yard share` says a failed share keeps trying (§7), doctor words a key past
+  its expiry as expired (§8), `yard-tailnet`'s accept thread logs each new failure once and backs
+  off from 200 ms to 5 s instead of logging every 200 ms once its listener closes, and the release
+  carries third-party notices (§9).
+- **Not yet run:** the visit from a phone.

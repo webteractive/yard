@@ -1369,7 +1369,8 @@ fn keychain_save(dir: &Path, items: &std::collections::BTreeMap<String, String>)
 /// while `persist-now` sits beside it reports the next one. The device then needs login while
 /// `login-needed` exists (its text is the link), approval while `approve-needed` does, fails
 /// while `node-fails` does, and runs as `<device>.tailnet.example` otherwise. `start-fails`
-/// exits at once; `logout-fails` refuses a logout.
+/// exits at once; `logout-fails` refuses a logout; `init-delay-<device>` (ms) holds that
+/// device's `init`, as a slow tsnet start does.
 fn tailnet(argv0: &Path, args: &[String]) -> ExitCode {
     use std::io::{BufRead, BufReader};
     use std::sync::{Arc, Mutex};
@@ -1417,6 +1418,10 @@ fn tailnet(argv0: &Path, args: &[String]) -> ExitCode {
                 let (reply, exit) = match serde_json::from_str::<Request>(&line) {
                     Err(e) => (Reply::Error { message: e.to_string() }, false),
                     Ok(Request::Init { state }) => {
+                        let delay = std::fs::read_to_string(dir.join(format!("init-delay-{device}")));
+                        if let Some(ms) = delay.ok().and_then(|t| t.trim().parse().ok()) {
+                            std::thread::sleep(std::time::Duration::from_millis(ms));
+                        }
                         if !n.inited {
                             n.inited = true;
                             let shown = state.as_deref().map_or("-".to_string(), |b| {

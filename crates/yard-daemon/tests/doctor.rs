@@ -2461,6 +2461,14 @@ mod shares {
             "{soon:?}"
         );
 
+        assert!(soon.message.contains("expires on"), "{soon:?}");
+
+        let c = checks(vec![running("blog-k7m2q9.tailnet.example", -2)], true);
+        let past = find(&c, "share:blog");
+        assert_eq!(past.status, CheckStatus::Warn, "{past:?}");
+        assert!(past.message.contains("expired on"), "a key already past its expiry: {past:?}");
+        assert!(!past.message.contains("will need"), "{past:?}");
+
         let c = checks(vec![running("blog-k7m2q9.tailnet.example", 30)], true);
         let fine = find(&c, "share:blog");
         assert_eq!(fine.status, CheckStatus::Ok, "{fine:?}");

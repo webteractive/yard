@@ -301,7 +301,10 @@ from M6, `Yard.app` (Rust, GPUI) are pure JSON-RPC clients of the daemon.
   that `e2e-share.sh` never opened the sign-in page outside a terminal. With those fixed it passed
   on the Mac mini on 2026-12-04 against yardd built from 428db4f and the fixes, the maintainer
   signing the device in. `checklist-installs.sh` then passed 16/16 with SH1/SH2 against b763e04.
-  The check from a phone has not run yet. 0.1.12 shipped plans 2 and 3 and `yard share` on
+  The check from a phone has not run yet. The final review's deferred minors were fixed on
+  2026-12-08 (sharing spec §13): the monitor asks shares concurrently, `yard share` says a failed
+  share keeps trying, doctor words a key past its expiry, `yard-tailnet`'s accept thread backs off,
+  and the release carries `THIRD-PARTY-NOTICES.txt` (`scripts/notices.sh`). 0.1.12 shipped plans 2 and 3 and `yard share` on
   2026-12-04 after a native security review of v0.1.11..HEAD (its findings fixed: login-link
   redaction, the port 80 redirect, control characters in a share's error, RUSTSEC-2026-0592 in the
   app's `url`); the Mac mini runs it from `/Applications/Yard.app`, its LaunchAgent included.
@@ -512,6 +515,14 @@ none). On a Mac without one, follow "Setting up a Mac" above and write down what
   `file://`, with `codesign`, `spctl` and `launchctl` stubbed and `YARD_SYSTEM_APPS` and `HOME`
   pointing at temp directories; it refuses to run the placement cases against an `install.sh`
   that does not read `YARD_SYSTEM_APPS`, which would install into the real `/Applications`.
+- `scripts/notices.sh <out>` — the release's third-party notices: Yard's LICENSE, then the license
+  text of every crate the shipped programs link (both workspaces, normal dependencies only, from
+  `cargo metadata --offline`), every Go module `yard-tailnet` links (`go list -deps` with its build
+  tags) and Go's standard library (brew's Go keeps its LICENSE one above GOROOT), each text once
+  under the packages that carry it, and the packages published with no license file listed with
+  their license and repository. `bundle.sh --release` writes it into `Contents/Resources`, and
+  `release.sh` refuses a bundle without it. It refuses to leave a file naming this Mac's home or
+  user. `scripts/test-notices.sh` checks it against this checkout (no network).
 - `scripts/scrub-check.sh [--history]` — fails when a tracked file (or any commit) contains a
   word from the git-ignored `.release-scrub-words`, matched as fixed text, case-insensitively;
   `scripts/test-scrub-check.sh` checks it with made-up words.

@@ -106,6 +106,26 @@ fn a_share_error_reaches_the_terminal_without_control_characters() {
 }
 
 #[test]
+fn a_failed_share_says_it_keeps_trying() {
+    // yard-tailnet retries a failed listen and the supervisor restarts a failed unit, so a share
+    // that fails now can run later with nothing done here.
+    let mut failed = share("failed");
+    failed["last_error"] = json!("listening on 443 failed: enable HTTPS in the admin console");
+    let d = MockDaemon::start_sequenced(&[
+        ("sites.list", vec![Ok(sites("/tmp/blog"))]),
+        ("shares.list", vec![Ok(json!([])), Ok(json!([failed.clone()]))]),
+        ("shares.add", vec![Ok(failed)]),
+    ]);
+    let out = d.yard().args(["share", "blog"]).output().unwrap();
+    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+    let err = stderr(&out);
+    assert!(err.contains("listening on 443 failed"), "{err}");
+    assert!(err.contains("keeps trying"), "{err}");
+    assert!(err.contains("yard shares"), "{err}");
+    assert!(err.contains("yard unshare blog"), "{err}");
+}
+
+#[test]
 fn share_says_once_when_the_keychain_waits() {
     let mut waiting = share("needs_login");
     waiting["last_error"] = json!("INTERNAL: waiting for Keychain access: answer the macOS dialog");

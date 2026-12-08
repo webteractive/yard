@@ -152,6 +152,8 @@ for bin in yard yardd yard-helper yard-tailnet; do
   [[ "$got" == *"$version"* ]] || die "Helpers/$bin reports '$got', not $version"
   [[ "$bin" == yard-helper || "$got" == *"$head_short"* ]] || die "Helpers/$bin reports '$got', not commit $head_short"
 done
+notices="app/target/Yard.app/Contents/Resources/THIRD-PARTY-NOTICES.txt"
+grep -qF "Third-party notices for Yard $version" "$notices" 2>/dev/null || die "$notices is missing or names another version"
 
 rm -rf "$dist"
 mkdir -p "$dist"

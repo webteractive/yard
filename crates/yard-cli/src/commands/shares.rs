@@ -87,7 +87,10 @@ async fn follow(ctx: &Ctx, client: &mut Client, mut info: ShareInfo, proxied: bo
                         ErrorCode::JobFailed,
                         format!("{} could not start: {why}", info.device),
                     )
-                    .with_hint("yard doctor says what to do")
+                    .with_hint(format!(
+                        "it keeps trying, and yard shares shows when it runs; yard doctor says what to fix, and yard unshare {} stops it",
+                        info.site
+                    ))
                     .into());
                 }
                 ShareState::NeedsLogin => match info.login_url.as_deref().filter(|u| valid_login_url(u)) {

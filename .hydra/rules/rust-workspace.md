@@ -94,8 +94,8 @@ triggers:
   only on `init`, logged to `tailnet.log` beside it as `init <pid> <state or ->`; one started with
   no state reports node state `node:<device>:1`, and each status while `persist-now` sits beside
   it the next one. `login-needed` (its text is the link), `approve-needed` and `node-fails` set
-  its state, otherwise it runs as `<device>.tailnet.example`; `start-fails` exits at start and
-  `logout-fails` refuses a logout. The fake `security` keeps generic passwords in
+  its state, otherwise it runs as `<device>.tailnet.example`; `start-fails` exits at start,
+  `logout-fails` refuses a logout and `init-delay-<device>` (ms) holds that device's `init`. The fake `security` keeps generic passwords in
   `keychain.json` beside it and takes `add-generic-password` only through `-i` on stdin, so a
   share's node state in an argument fails a test, and exits 1 on any other word there (`quit`
   included), as the real one does; `fake-keychain-locked` makes such a write do nothing and still

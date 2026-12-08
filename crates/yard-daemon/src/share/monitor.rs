@@ -6,18 +6,20 @@
 use super::keychain::NodeStore;
 use super::{Live, info, state};
 use crate::daemon::Context;
+use crate::state::Snapshot;
 use base64::Engine;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::net::UnixStream;
 use std::sync::{Arc, PoisonError};
 use std::time::Duration;
+use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 use tokio::time::MissedTickBehavior;
 use yard_core::Paths;
 use yard_core::share::control::{NodeStatus, Reply, Request};
 use yard_core::share::{unit, valid_login_url};
-use yard_proto::{Event, ShareInfo, UnitState};
+use yard_proto::{Event, ShareInfo, UnitInfo, UnitState};
 
 /// How long one question may take; `init` starts tsnet, which takes longer.
 const ASK_TIMEOUT: Duration = Duration::from_secs(2);
@@ -112,51 +114,109 @@ fn changed(old: Option<&ShareInfo>, new: &ShareInfo) -> bool {
     })
 }
 
+/// Asks every running share each `every`, each in a task of its own, so one slow to answer (an
+/// `init` may take 15 s) holds up no other: a share still being asked is not asked again, and
+/// what each says is published as soon as it answers.
 pub fn spawn(ctx: Arc<Context>, every: Duration) -> JoinHandle<()> {
     tokio::spawn(async move {
         let mut tick = tokio::time::interval(every);
         tick.set_missed_tick_behavior(MissedTickBehavior::Skip);
-        let mut emitted: BTreeMap<String, ShareInfo> = BTreeMap::new();
-        let mut written: Option<BTreeMap<String, state::Saved>> = None;
+        let (answered, mut answers) = mpsc::unbounded_channel::<String>();
+        let mut asking: BTreeSet<String> = BTreeSet::new();
+        let mut published = Published::default();
         loop {
-            tick.tick().await;
-            let infos = pass(&ctx, true).await;
-            emitted.retain(|site, _| infos.iter().any(|i| &i.site == site));
-            for share in &infos {
-                if changed(emitted.get(&share.site), share) {
-                    emitted.insert(share.site.clone(), share.clone());
-                    ctx.bus.emit(Event::ShareChanged { share: Box::new(share.clone()) });
+            tokio::select! {
+                _ = tick.tick() => {
+                    // `shares.remove` holds it, or waits for it: no new question until it is done.
+                    let Ok(busy) = ctx.shares.busy.clone().try_read_owned() else { continue };
+                    let busy = Arc::new(busy);
+                    let Some(view) = View::now(&ctx).await else { continue };
+                    for due in view.due(&ctx, true) {
+                        if asking.insert(due.site.clone()) {
+                            let (ctx, busy, answered) = (ctx.clone(), busy.clone(), answered.clone());
+                            tokio::spawn(async move {
+                                let site = due.site.clone();
+                                ask_share(&ctx, due).await;
+                                drop(busy);
+                                let _ = answered.send(site);
+                            });
+                        }
+                    }
+                    published.publish(&ctx, &view.infos(&ctx));
                 }
-            }
-            let saved = state::from_infos(&infos);
-            if written.as_ref() != Some(&saved) {
-                match state::write(&ctx.paths, &saved) {
-                    Ok(()) => written = Some(saved),
-                    Err(e) => tracing::warn!("cannot write {}: {e}", ctx.paths.shares_state().display()),
+                Some(site) = answers.recv() => {
+                    asking.remove(&site);
+                    if let Some(view) = View::now(&ctx).await {
+                        published.publish(&ctx, &view.infos(&ctx));
+                    }
                 }
             }
         }
     })
 }
 
-/// Asks every running share once (sending `init` to a new process when `init`) and returns
-/// every settled share's info.
-pub async fn pass(ctx: &Arc<Context>, init: bool) -> Vec<ShareInfo> {
-    let _busy = ctx.shares.busy.lock().await;
-    let Some(snapshot) = ctx.reconciler.snapshot().await else { return vec![] };
-    let units = ctx.supervisor().list();
-    let mut asks = vec![];
-    {
+/// What the monitor last emitted and wrote, so only a change is emitted or written.
+#[derive(Default)]
+struct Published {
+    emitted: BTreeMap<String, ShareInfo>,
+    written: Option<BTreeMap<String, state::Saved>>,
+}
+
+impl Published {
+    fn publish(&mut self, ctx: &Context, infos: &[ShareInfo]) {
+        self.emitted.retain(|site, _| infos.iter().any(|i| &i.site == site));
+        for share in infos {
+            if changed(self.emitted.get(&share.site), share) {
+                self.emitted.insert(share.site.clone(), share.clone());
+                ctx.bus.emit(Event::ShareChanged { share: Box::new(share.clone()) });
+            }
+        }
+        let saved = state::from_infos(infos);
+        if self.written.as_ref() != Some(&saved) {
+            match state::write(&ctx.paths, &saved) {
+                Ok(()) => self.written = Some(saved),
+                Err(e) => tracing::warn!("cannot write {}: {e}", ctx.paths.shares_state().display()),
+            }
+        }
+    }
+}
+
+/// A running share to ask: its unit's pid, and whether its node still needs `init`.
+struct Due {
+    site: String,
+    pid: u32,
+    init: bool,
+}
+
+/// The shares the last reconcile settled and the units running them, read once.
+struct View {
+    snapshot: Snapshot,
+    units: Vec<UnitInfo>,
+}
+
+impl View {
+    async fn now(ctx: &Context) -> Option<View> {
+        Some(View { snapshot: ctx.reconciler.snapshot().await?, units: ctx.supervisor().list() })
+    }
+
+    fn unit(&self, site: &str) -> Option<&UnitInfo> {
+        self.units.iter().find(|u| u.name == unit(site))
+    }
+
+    /// Forgets what stopped, removed and dead shares said, and lists each running share to ask
+    /// (with `init` for a process not sent it yet, when `init`).
+    fn due(&self, ctx: &Context, init: bool) -> Vec<Due> {
         let mut live = ctx.shares.live.lock().unwrap_or_else(PoisonError::into_inner);
         let mut inited = ctx.shares.inited.lock().unwrap_or_else(PoisonError::into_inner);
-        live.retain(|site, _| snapshot.shares.get(site).is_some_and(|s| !s.stopped));
-        inited.retain(|site, _| snapshot.shares.get(site).is_some_and(|s| !s.stopped));
-        for (site, planned) in snapshot.shares.iter().filter(|(_, s)| !s.stopped) {
-            let u = units.iter().find(|u| u.name == unit(site));
+        let shares = &self.snapshot.shares;
+        live.retain(|site, _| shares.get(site).is_some_and(|s| !s.stopped));
+        inited.retain(|site, _| shares.get(site).is_some_and(|s| !s.stopped));
+        let mut due = vec![];
+        for site in shares.iter().filter(|(_, s)| !s.stopped).map(|(site, _)| site) {
+            let u = self.unit(site);
             match u.filter(|u| u.state == UnitState::Running).and_then(|u| u.pid) {
                 Some(pid) => {
-                    let needs_init = init && inited.get(site) != Some(&pid);
-                    asks.push((site.clone(), pid, needs_init));
+                    due.push(Due { site: site.clone(), pid, init: init && inited.get(site) != Some(&pid) })
                 }
                 None if u.is_none_or(|u| u.state != UnitState::Starting) => {
                     live.remove(site);
@@ -164,38 +224,61 @@ pub async fn pass(ctx: &Arc<Context>, init: bool) -> Vec<ShareInfo> {
                 }
                 None => {}
             }
-            let _ = planned;
         }
+        due
     }
-    let (paths, store) = (ctx.paths.clone(), ctx.node_store.clone());
-    let answers = tokio::task::spawn_blocking(move || {
-        asks.into_iter()
-            .map(|(site, pid, init)| {
-                let answer = exchange(&paths, &*store, &site, init);
-                (site, pid, answer)
-            })
-            .collect::<Vec<_>>()
-    })
-    .await
-    .unwrap_or_default();
+
+    /// Every settled share's info, from what each last said.
+    fn infos(&self, ctx: &Context) -> Vec<ShareInfo> {
+        let live = ctx.shares.live.lock().unwrap_or_else(PoisonError::into_inner);
+        self.snapshot
+            .shares
+            .iter()
+            .map(|(site, planned)| info(site, planned, self.unit(site), live.get(site)))
+            .collect()
+    }
+}
+
+/// Asks one share and records what it said. The caller holds `busy` for reading.
+async fn ask_share(ctx: &Context, due: Due) {
+    let (paths, store, site) = (ctx.paths.clone(), ctx.node_store.clone(), due.site.clone());
+    let answer = tokio::task::spawn_blocking(move || exchange(&paths, &*store, &site, due.init))
+        .await
+        .unwrap_or_else(|e| Err(e.to_string()));
     let mut live = ctx.shares.live.lock().unwrap_or_else(PoisonError::into_inner);
-    let mut inited = ctx.shares.inited.lock().unwrap_or_else(PoisonError::into_inner);
-    for (site, pid, answer) in answers {
-        match answer {
-            Ok(Answer { status, inited: sent, save_error }) => {
-                if sent {
-                    inited.insert(site.clone(), pid);
-                }
-                live.insert(site, Live { status: Some(status), error: save_error });
+    match answer {
+        Ok(Answer { status, inited: sent, save_error }) => {
+            if sent {
+                ctx.shares
+                    .inited
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .insert(due.site.clone(), due.pid);
             }
-            Err(e) => live.entry(site).or_default().error = Some(e),
+            live.insert(due.site, Live { status: Some(status), error: save_error });
         }
+        Err(e) => live.entry(due.site).or_default().error = Some(e),
     }
-    snapshot
-        .shares
-        .iter()
-        .map(|(site, planned)| {
-            info(site, planned, units.iter().find(|u| u.name == unit(site)), live.get(site))
+}
+
+/// Asks every running share once, all at a time (sending `init` to a new process when `init`),
+/// and returns every settled share's info once all have answered.
+pub async fn pass(ctx: &Arc<Context>, init: bool) -> Vec<ShareInfo> {
+    let busy = Arc::new(ctx.shares.busy.clone().read_owned().await);
+    let Some(view) = View::now(ctx).await else { return vec![] };
+    let asks: Vec<_> = view
+        .due(ctx, init)
+        .into_iter()
+        .map(|due| {
+            let (ctx, busy) = (ctx.clone(), busy.clone());
+            tokio::spawn(async move {
+                ask_share(&ctx, due).await;
+                drop(busy);
+            })
         })
-        .collect()
+        .collect();
+    for asked in asks {
+        let _ = asked.await;
+    }
+    view.infos(ctx)
 }

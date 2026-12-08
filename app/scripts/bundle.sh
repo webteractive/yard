@@ -6,8 +6,9 @@
 #   app/scripts/bundle.sh --release <dir>    the release layout: also copies yard, yardd,
 #                                            yard-helper, yard-shim and yard-tailnet from <dir> (the root
 #                                            workspace's target/release) into
-#                                            Contents/Helpers/, and leaves signing to
-#                                            scripts/release.sh
+#                                            Contents/Helpers/, writes scripts/notices.sh's
+#                                            THIRD-PARTY-NOTICES.txt into Contents/Resources,
+#                                            and leaves signing to scripts/release.sh
 set -euo pipefail
 
 app_dir="$(cd "$(dirname "$0")/.." && pwd)"
@@ -52,6 +53,8 @@ if [[ -n "$helpers_from" ]]; then
     cp "$helpers_from/$bin" "$bundle/Contents/Helpers/$bin"
     executables+=("$bundle/Contents/Helpers/$bin")
   done
+  # The licenses of what these programs link (Tailscale's BSD code among them) ship with them.
+  "$app_dir/../scripts/notices.sh" "$bundle/Contents/Resources/THIRD-PARTY-NOTICES.txt" >&2
 fi
 
 for exe in "${executables[@]}"; do

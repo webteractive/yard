@@ -457,7 +457,11 @@ pub fn share_checks(facts: &ShareFacts, now: OffsetDateTime) -> Vec<Check> {
                 match expiry.filter(|e| *e - now < KEY_EXPIRY_WARN) {
                     Some(e) => warn(
                         &id,
-                        format!("{device}'s key expires on {}; it will need signing in again", e.date()),
+                        if e <= now {
+                            format!("{device}'s key expired on {}; it needs signing in again", e.date())
+                        } else {
+                            format!("{device}'s key expires on {}; it will need signing in again", e.date())
+                        },
                         format!("sign {device} in again when yard shares shows a link, or turn off key expiry for it under Machines in the Tailscale admin console"),
                     ),
                     None => ok(
