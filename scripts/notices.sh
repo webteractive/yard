@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Writes THIRD-PARTY-NOTICES.txt for a release: Yard's own license, then every crate the shipped
 # binaries link (the root workspace's and Yard.app's, normal dependencies only: no dev or
-# build-only ones) and every Go module yard-tailnet links, with Go's standard library. Each
+# build-only ones) with each toolchain's Rust standard library, and every Go module yard-tailnet
+# links, with Go's standard library. Each
 # license text found beside a package is printed once, under the packages that carry it; a
 # package with no license file is listed with its license and repository. It reads the crates
 # and Go modules a build already fetched and reaches no network.
@@ -72,8 +73,22 @@ record() { # record <label> <license> <repository> <files, one per line>
   fi
 }
 
+# Rust's standard library, linked into every binary a workspace builds, under the notice its
+# toolchain carries (HTML only, so it is read as text).
+add_rust_std() { # add_rust_std <workspace dir>
+  local version notice text
+  version="$(cd "$1" && rustc --version | cut -d' ' -f2)"
+  notice="$(cd "$1" && rustc --print sysroot)/share/doc/rust/COPYRIGHT-library.html"
+  [[ -f "$notice" ]] || { echo "notices.sh: Rust $version has no COPYRIGHT-library.html" >&2; exit 1; }
+  text="$work/rust-std-$version.txt"
+  textutil -convert txt -stdout "$notice" >"$text"
+  record "Rust standard library $version (Apache-2.0 OR MIT)" "Apache-2.0 OR MIT" "https://www.rust-lang.org" "$text"
+}
+
 add_crates "$root"
 add_crates "$root/app"
+add_rust_std "$root"
+add_rust_std "$root/app"
 
 go_dir="$root/crates/yard-tailnet/go"
 tags="$(sed -nE 's/.*const TAGS: &str = "([^"]+)".*/\1/p' "$root/crates/yard-tailnet/build.rs")"

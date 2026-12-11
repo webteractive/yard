@@ -282,8 +282,8 @@ device name asked for is info, naming the real one. A missing `yard-tailnet` bin
 - **Release:** `yard-tailnet` ships in `Contents/Helpers/` with the other helpers, signed and
   notarized by `release.sh`. Apple Silicon only. Tailscale's code is BSD-3-Clause, so the release
   carries its notice: `scripts/notices.sh` writes `Contents/Resources/THIRD-PARTY-NOTICES.txt`
-  with the license text of every crate and Go module the shipped programs link, Go's standard
-  library included (added 2026-12-08, after 0.1.12 shipped without one).
+  with the license text of every crate and Go module the shipped programs link, Rust's and Go's
+  standard libraries included (added 2026-12-08, after 0.1.12 shipped without one).
 
 ## 10. Testing
 

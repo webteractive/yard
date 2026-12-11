@@ -405,5 +405,5 @@ Building from source, the tests and how releases are made are in [DEVELOPMENT.md
 
 ## License
 
-MIT; see [`LICENSE`](LICENSE). The licenses of the software Yard includes (Rust crates,
-Tailscale's Go code and Go's standard library) are in `Yard.app/Contents/Resources/THIRD-PARTY-NOTICES.txt`.
+MIT; see [`LICENSE`](LICENSE). The licenses of the software Yard includes (Rust crates and
+the Rust standard library, Tailscale's Go code and Go's standard library) are in `Yard.app/Contents/Resources/THIRD-PARTY-NOTICES.txt`.

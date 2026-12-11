@@ -304,7 +304,10 @@ from M6, `Yard.app` (Rust, GPUI) are pure JSON-RPC clients of the daemon.
   The check from a phone has not run yet. The final review's deferred minors were fixed on
   2026-12-08 (sharing spec §13): the monitor asks shares concurrently, `yard share` says a failed
   share keeps trying, doctor words a key past its expiry, `yard-tailnet`'s accept thread backs off,
-  and the release carries `THIRD-PARTY-NOTICES.txt` (`scripts/notices.sh`). 0.1.12 shipped plans 2 and 3 and `yard share` on
+  and the release carries `THIRD-PARTY-NOTICES.txt` (`scripts/notices.sh`); `e2e-share.sh` passed
+  on the Mac mini on 2026-12-11 against yardd built from 673df08 (maintainer approved the run; its
+  first attempt timed out only because the device was not signed in within `yard share`'s 10
+  minutes). 0.1.12 shipped plans 2 and 3 and `yard share` on
   2026-12-04 after a native security review of v0.1.11..HEAD (its findings fixed: login-link
   redaction, the port 80 redirect, control characters in a share's error, RUSTSEC-2026-0592 in the
   app's `url`); the Mac mini runs it from `/Applications/Yard.app`, its LaunchAgent included.
@@ -517,7 +520,8 @@ none). On a Mac without one, follow "Setting up a Mac" above and write down what
   that does not read `YARD_SYSTEM_APPS`, which would install into the real `/Applications`.
 - `scripts/notices.sh <out>` — the release's third-party notices: Yard's LICENSE, then the license
   text of every crate the shipped programs link (both workspaces, normal dependencies only, from
-  `cargo metadata --offline`), every Go module `yard-tailnet` links (`go list -deps` with its build
+  `cargo metadata --offline`), each workspace toolchain's Rust standard library (its
+  `COPYRIGHT-library.html` as text), every Go module `yard-tailnet` links (`go list -deps` with its build
   tags) and Go's standard library (brew's Go keeps its LICENSE one above GOROOT), each text once
   under the packages that carry it, and the packages published with no license file listed with
   their license and repository. `bundle.sh --release` writes it into `Contents/Resources`, and

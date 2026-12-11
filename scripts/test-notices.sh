@@ -26,6 +26,10 @@ if [[ -s "$out" ]]; then
   has an_app_crate "gpui "
   has tailscale "tailscale.com v1.106.3"
   has the_go_standard_library "Go standard library"
+  # Each workspace's toolchain links its own standard library into what it builds.
+  has the_root_rust_standard_library "Rust standard library $(rustc --version | cut -d' ' -f2) "
+  has the_app_rust_standard_library "Rust standard library $(cd app && rustc --version | cut -d' ' -f2) "
+  has the_rust_standard_library_text "Copyright notices for The Rust Standard Library"
   has a_license_text "Permission is hereby granted, free of charge"
   has the_bsd_text "Redistribution and use in source and binary forms"
   lacks no_test_only_crate "insta 1."
