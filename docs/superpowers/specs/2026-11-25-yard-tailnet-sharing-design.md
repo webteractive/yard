@@ -389,4 +389,5 @@ Built on main from `docs/superpowers/plans/2026-12-03-yard-share.md`, with proto
   its expiry as expired (§8), `yard-tailnet`'s accept thread logs each new failure once and backs
   off from 200 ms to 5 s instead of logging every 200 ms once its listener closes, and the release
   carries third-party notices (§9).
-- **Not yet run:** the visit from a phone.
+- **`e2e-share.sh` passed again on 2026-12-11** against yardd built from 673df08, and the
+  maintainer opened a site shared by the installed 0.1.12 from his phone over the tailnet.

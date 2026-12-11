@@ -301,7 +301,8 @@ from M6, `Yard.app` (Rust, GPUI) are pure JSON-RPC clients of the daemon.
   that `e2e-share.sh` never opened the sign-in page outside a terminal. With those fixed it passed
   on the Mac mini on 2026-12-04 against yardd built from 428db4f and the fixes, the maintainer
   signing the device in. `checklist-installs.sh` then passed 16/16 with SH1/SH2 against b763e04.
-  The check from a phone has not run yet. The final review's deferred minors were fixed on
+  On 2026-12-11 the maintainer opened a site shared by the installed 0.1.12 from his phone over the
+  tailnet. The final review's deferred minors were fixed on
   2026-12-08 (sharing spec §13): the monitor asks shares concurrently, `yard share` says a failed
   share keeps trying, doctor words a key past its expiry, `yard-tailnet`'s accept thread backs off,
   and the release carries `THIRD-PARTY-NOTICES.txt` (`scripts/notices.sh`); `e2e-share.sh` passed
